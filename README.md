@@ -1,11 +1,20 @@
-<div align="center">
+# OnlyUs
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Only between us.** A private, end-to-end encrypted one-to-one photo sharing web app & PWA for two consenting adults.
 
-  <h1>Built with AI Studio</h2>
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fonlyus-app%2Fonlyus&project-name=onlyus&repository-name=onlyus&stores=%5B%7B%22type%22%3A%22postgres%22%7D%2C%7B%22type%22%3A%22blob%22%7D%5D)
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## One-Click Vercel Hosting
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. Push this project to a GitHub repository (or clone via the **Deploy with Vercel** button above).
+2. During Vercel setup, attach **Postgres (Neon)** (`POSTGRES_URL`) and **Vercel Blob** (`BLOB_READ_WRITE_TOKEN`).
+3. Click **Deploy** — database schema creation, chunked large-photo uploads, and live polling sync work automatically out of the box.
 
-</div>
+## Local Development
+
+```bash
+npm install
+npm run dev
+```
+
+Runs at `http://localhost:3000` using embedded SQLite (`data/onlyus.db`) and WebSockets with zero external configuration.

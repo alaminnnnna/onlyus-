@@ -1,0 +1,6 @@
+{
+  "name": "OnlyUs",
+  "description": "Private, end-to-end encrypted one-to-one photo sharing between two paired partners.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
