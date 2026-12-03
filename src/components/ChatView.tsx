@@ -194,65 +194,70 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const partnerInitial = (partnerName || 'P').trim().charAt(0).toUpperCase();
 
   return (
-    <div className="animate-fade-up relative mx-auto flex h-[calc(100dvh-13.5rem)] min-h-[440px] max-w-3xl flex-col overflow-hidden rounded-3xl border border-[#E9E6E1] bg-white shadow-sm dark:border-white/[0.09] dark:bg-[#111116] md:h-[calc(100dvh-12.5rem)]">
-      {/* Ambient top glow */}
+    <div
+      data-testid="chat-fullpage-view"
+      className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-white pb-[76px] dark:bg-[#0B0B0F] md:pb-0"
+    >
+      {/* Subtle Ambient Top Glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 h-48 w-80 -translate-x-1/2 rounded-full bg-[#B83B52]/[0.06] blur-3xl dark:bg-[#F4607E]/[0.1]"
+        className="pointer-events-none absolute -top-24 left-1/2 h-48 w-96 -translate-x-1/2 rounded-full bg-[#B83B52]/[0.05] blur-3xl dark:bg-[#F4607E]/[0.08]"
       />
 
-      {/* Elevated Partner Header */}
-      <header className="relative z-10 flex items-center justify-between gap-3 border-b border-[#E9E6E1]/90 bg-white/85 px-4 py-3.5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#121218]/90 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#B83B52] to-[#8C263B] font-display text-base font-semibold text-white shadow-xs dark:from-[#F4607E] dark:to-[#C83D5C] dark:text-[#09090B]">
-            {partnerInitial}
-            <span
-              className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-[#121218] ${
-                partnerOnline ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-600'
-              }`}
-              aria-hidden="true"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate font-display text-lg font-semibold leading-tight text-[#161413] dark:text-[#F5F5F7]">
-                {partnerName}
-              </h1>
-              {partnerOnline && (
-                <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                  Online
-                </span>
-              )}
+      {/* Full-Width Partner Header */}
+      <header className="relative z-10 border-b border-[#E9E6E1]/90 bg-white/90 px-4 py-3 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#101016]/90 sm:px-6">
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#B83B52] to-[#8C263B] font-display text-base font-semibold text-white shadow-xs dark:from-[#F4607E] dark:to-[#C83D5C] dark:text-[#09090B]">
+              {partnerInitial}
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-[#101016] ${
+                  partnerOnline ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-600'
+                }`}
+                aria-hidden="true"
+              />
             </div>
-            <p className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] text-[#66615C] dark:text-[#9898A2]">
-              <Lock className="h-3 w-3 text-[#B83B52] dark:text-[#F4607E]" />
-              <span>Private 1:1 E2EE · {messages.length} {messages.length === 1 ? 'note' : 'notes'}</span>
-            </p>
-          </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            triggerHaptic(8);
-            onOpenCamera();
-          }}
-          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#B83B52]/25 bg-[#B83B52]/[0.07] px-3 text-xs font-semibold text-[#B83B52] transition-colors hover:bg-[#B83B52]/[0.14] dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.12] dark:text-[#F4607E] dark:hover:bg-[#F4607E]/[0.2]"
-        >
-          <Camera className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Instant snap</span>
-        </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="truncate font-display text-lg font-semibold leading-tight text-[#161413] dark:text-[#F5F5F7]">
+                  {partnerName}
+                </h1>
+                {partnerOnline && (
+                  <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                    Online
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] text-[#66615C] dark:text-[#9898A2]">
+                <Lock className="h-3 w-3 text-[#B83B52] dark:text-[#F4607E]" />
+                <span>Private 1:1 E2EE · {messages.length} {messages.length === 1 ? 'note' : 'notes'}</span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(8);
+              onOpenCamera();
+            }}
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#B83B52]/25 bg-[#B83B52]/[0.07] px-3 text-xs font-semibold text-[#B83B52] transition-colors hover:bg-[#B83B52]/[0.14] dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.12] dark:text-[#F4607E] dark:hover:bg-[#F4607E]/[0.2]"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Instant snap</span>
+          </button>
+        </div>
       </header>
 
-      {/* Messages Feed */}
+      {/* Full-Width Messages Feed */}
       <div
         ref={feedRef}
         onScroll={handleScroll}
-        className="relative flex-1 overflow-y-auto bg-gradient-to-b from-[#FAF9F7]/65 via-white to-[#FAF9F7]/40 px-4 py-4 dark:from-[#0C0C10] dark:via-[#111116] dark:to-[#0E0E13] sm:px-5"
+        className="relative flex-1 overflow-y-auto bg-gradient-to-b from-[#FAF9F7]/75 via-[#FCFBFA] to-[#FAF9F7]/50 px-4 py-4 dark:from-[#0B0B0F] dark:via-[#0F0F15] dark:to-[#0C0C11] sm:px-6"
       >
         {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-4 text-center">
+          <div className="mx-auto flex h-full max-w-4xl flex-col items-center justify-center px-4 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-3xl border border-[#B83B52]/20 bg-[#B83B52]/[0.07] text-[#B83B52] dark:border-[#F4607E]/25 dark:bg-[#F4607E]/[0.12] dark:text-[#F4607E]">
               <Sparkles className="h-6 w-6" />
             </div>
@@ -277,7 +282,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="mx-auto w-full max-w-4xl space-y-1">
             {groupedMessages.map(
               ({ msg, isMine, isGroupStart, isGroupEnd, showDayDivider, dayLabel }) => {
                 const bodyText = decryptedMap[msg.id] ?? 'Decrypting...';
@@ -421,9 +426,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className="overflow-hidden border-t border-[#E9E6E1]/80 bg-[#FAF9F7] px-4 py-2 dark:border-white/[0.08] dark:bg-[#0D0D11]"
+            className="overflow-hidden border-t border-[#E9E6E1]/80 bg-[#FAF9F7] px-4 py-2 dark:border-white/[0.08] dark:bg-[#0D0D11] sm:px-6"
           >
-            <div className="flex items-center justify-between gap-1 overflow-x-auto">
+            <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-1 overflow-x-auto">
               {QUICK_EMOJIS.map((emoji) => (
                 <button
                   key={emoji}
@@ -443,50 +448,52 @@ export const ChatView: React.FC<ChatViewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Elevated Tactile Composer */}
+      {/* Full-Width Composer Bar */}
       <form
         onSubmit={handleSend}
-        className="relative z-10 flex items-center gap-2 border-t border-[#E9E6E1] bg-white/90 px-3 py-2.5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#121218]/95 sm:px-4"
+        className="relative z-10 border-t border-[#E9E6E1] bg-white/95 px-3 py-2.5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#101016]/95 sm:px-6"
       >
-        <button
-          type="button"
-          onClick={() => {
-            triggerHaptic(6);
-            setShowEmojis((v) => !v);
-          }}
-          aria-label="Toggle quick emojis"
-          className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
-            showEmojis
-              ? 'bg-[#B83B52]/12 text-[#B83B52] dark:bg-[#F4607E]/18 dark:text-[#F4607E]'
-              : 'text-[#66615C] hover:bg-[#F3F0EC] hover:text-[#161413] dark:text-[#9898A2] dark:hover:bg-[#1F1F26] dark:hover:text-[#F5F5F7]'
-          }`}
-        >
-          <Smile className="h-5 w-5" />
-        </button>
+        <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(6);
+              setShowEmojis((v) => !v);
+            }}
+            aria-label="Toggle quick emojis"
+            className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+              showEmojis
+                ? 'bg-[#B83B52]/12 text-[#B83B52] dark:bg-[#F4607E]/18 dark:text-[#F4607E]'
+                : 'text-[#66615C] hover:bg-[#F3F0EC] hover:text-[#161413] dark:text-[#9898A2] dark:hover:bg-[#1F1F26] dark:hover:text-[#F5F5F7]'
+            }`}
+          >
+            <Smile className="h-5 w-5" />
+          </button>
 
-        <input
-          ref={inputRef}
-          type="text"
-          maxLength={2000}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={`Message ${partnerName}...`}
-          aria-label="Write an encrypted message"
-          data-testid="chat-message-input"
-          className="min-h-[44px] flex-1 rounded-full border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-sm text-[#161413] outline-none transition-colors placeholder:text-[#8E8882] focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#191921] dark:text-[#F5F5F7] dark:placeholder:text-[#767682] dark:focus:border-[#F4607E] dark:focus:bg-[#1E1E28]"
-        />
+          <input
+            ref={inputRef}
+            type="text"
+            maxLength={2000}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={`Message ${partnerName}...`}
+            aria-label="Write an encrypted message"
+            data-testid="chat-message-input"
+            className="min-h-[44px] flex-1 rounded-full border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-sm text-[#161413] outline-none transition-colors placeholder:text-[#8E8882] focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#191921] dark:text-[#F5F5F7] dark:placeholder:text-[#767682] dark:focus:border-[#F4607E] dark:focus:bg-[#1E1E28]"
+          />
 
-        <motion.button
-          type="submit"
-          disabled={!text.trim() || sending || !roomKey}
-          whileTap={{ scale: 0.9 }}
-          transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-          aria-label="Send message"
-          data-testid="chat-send-button"
-          className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#B83B52] text-white shadow-xs transition-opacity hover:bg-[#9F2E43] disabled:opacity-35 dark:bg-[#F4607E] dark:text-[#09090B] dark:hover:bg-[#FF7591]"
-        >
-          <Send className="h-4 w-4" />
-        </motion.button>
+          <motion.button
+            type="submit"
+            disabled={!text.trim() || sending || !roomKey}
+            whileTap={{ scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+            aria-label="Send message"
+            data-testid="chat-send-button"
+            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#B83B52] text-white shadow-xs transition-opacity hover:bg-[#9F2E43] disabled:opacity-35 dark:bg-[#F4607E] dark:text-[#09090B] dark:hover:bg-[#FF7591]"
+          >
+            <Send className="h-4 w-4" />
+          </motion.button>
+        </div>
       </form>
     </div>
   );

@@ -48,6 +48,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
 }) => {
   const isOnline = useOnlineStatus();
 
+  const isFullPageChat = activeWorkflow === 'none' && activeTab === 'chat';
+
   const navItems: Array<{ id: AppTab; label: string }> = [
     { id: 'home', label: 'Home' },
     { id: 'photos', label: 'Photos' },
@@ -57,7 +59,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   ];
 
   return (
-    <div className="min-h-screen bg-[#FAF9F7] text-[#161413] dark:bg-[#09090B] dark:text-[#F5F5F7]">
+    <div
+      className={
+        isFullPageChat
+          ? 'flex h-[100dvh] flex-col overflow-hidden bg-white text-[#161413] dark:bg-[#0B0B0F] dark:text-[#F5F5F7]'
+          : 'min-h-screen bg-[#FAF9F7] text-[#161413] dark:bg-[#09090B] dark:text-[#F5F5F7]'
+      }
+    >
       {/* Desktop 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[#E9E6E1] bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#121216]/90">
         <div className="mx-auto flex h-[52px] max-w-6xl items-center justify-between gap-4 px-4 md:h-16 md:gap-8 md:px-6">
@@ -183,8 +191,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         </div>
       )}
 
-      {/* Main Content Area (bottom clearance for floating iOS dock) */}
-      <main className="mx-auto max-w-6xl px-4 pb-24 pt-5 md:px-6 md:pb-28 md:pt-8">
+      {/* Main Content Area */}
+      <main
+        className={
+          isFullPageChat
+            ? 'flex min-h-0 w-full flex-1 flex-col'
+            : 'mx-auto max-w-6xl px-4 pb-24 pt-5 md:px-6 md:pb-28 md:pt-8'
+        }
+      >
         {children}
       </main>
 
@@ -218,13 +232,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
 
       {/* iOS App Store-Inspired Floating Liquid Glass Dock */}
       {activeWorkflow === 'none' && (
-        <FloatingTabBar
-          activeTab={activeTab}
-          unreadInboxCount={unreadInboxCount}
-          unreadChatCount={unreadChatCount}
-          onSelectTab={onSelectTab}
-          onStartSend={onStartSend}
-        />
+        <div className={isFullPageChat ? 'md:hidden' : undefined}>
+          <FloatingTabBar
+            activeTab={activeTab}
+            unreadInboxCount={unreadInboxCount}
+            unreadChatCount={unreadChatCount}
+            onSelectTab={onSelectTab}
+            onStartSend={onStartSend}
+          />
+        </div>
       )}
     </div>
   );
