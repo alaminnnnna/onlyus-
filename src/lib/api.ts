@@ -94,8 +94,15 @@ export const api = {
 
   getDevices: () => request<{ devices: DeviceRecord[] }>('/api/devices'),
 
-  createPairing: (roomPassword?: string) =>
-    request<
+  createPairing: (options?: string | { roomPassword?: string; roomPasskey?: string }) => {
+    const body =
+      typeof options === 'string'
+        ? { roomPassword: options }
+        : {
+            ...(options?.roomPassword ? { roomPassword: options.roomPassword } : {}),
+            ...(options?.roomPasskey ? { roomPasskey: options.roomPasskey } : {}),
+          };
+    return request<
       UserSnapshot & {
         roomId: string;
         code: string;
@@ -105,13 +112,20 @@ export const api = {
       }
     >('/api/pairing/create', {
       method: 'POST',
-      body: JSON.stringify(roomPassword ? { roomPassword } : {}),
-    }),
+      body: JSON.stringify(body),
+    });
+  },
 
   joinPairing: (code: string, roomPassword?: string) =>
     request<UserSnapshot>('/api/pairing/join', {
       method: 'POST',
       body: JSON.stringify(roomPassword ? { code, roomPassword } : { code }),
+    }),
+
+  joinPairingByPasskey: (passkey: string, roomPassword?: string) =>
+    request<UserSnapshot>('/api/pairing/join-passkey', {
+      method: 'POST',
+      body: JSON.stringify(roomPassword ? { passkey, roomPassword } : { passkey }),
     }),
 
   approvePairing: (payload: {

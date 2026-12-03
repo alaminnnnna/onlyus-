@@ -2,13 +2,16 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import { del, put } from '@vercel/blob';
+import { Pool } from 'pg';
 import { isPathInsideRoot } from './security';
 
 const PG_URL = process.env.POSTGRES_URL || process.env.DATABASE_URL || '';
 const BLOB_TOKEN = process.env.BLOB_READ_WRITE_TOKEN || '';
 
 export const isPostgresMode = Boolean(PG_URL);
-export const isServerlessRuntime = Boolean(PG_URL || process.env.VERCEL);
+export const isServerlessRuntime = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME,
+);
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const STORAGE_ROOT = path.resolve(DATA_DIR, 'storage');
@@ -18,7 +21,22 @@ type SqliteDb = import('node:sqlite').DatabaseSync;
 
 let sqliteInstance: SqliteDb | null = null;
 let pgSql: NeonQueryFunction<false, false> | null = null;
+let pgPool: Pool | null = null;
 let initPromise: Promise<void> | null = null;
+
+async function runPgQuery<T = Record<string, unknown>>(
+  sqlText: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  if (pgPool) {
+    const result = await pgPool.query(sqlText, params);
+    return result.rows as T[];
+  }
+  if (pgSql) {
+    return (await pgSql.query(sqlText, params)) as T[];
+  }
+  throw new Error('PostgreSQL client not initialized.');
+}
 
 function toPgPlaceholders(sqlText: string): string {
   let idx = 0;
@@ -72,6 +90,9 @@ const SCHEMA_STATEMENTS = (binaryType: 'BLOB' | 'BYTEA') => [
     created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'unpaired')),
     room_password_hash TEXT,
+    room_passkey_lookup TEXT,
+    room_passkey_hash TEXT,
+    passkey_expires_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
@@ -193,16 +214,40 @@ const SCHEMA_STATEMENTS = (binaryType: 'BLOB' | 'BYTEA') => [
 
 async function initStoreInternal(): Promise<void> {
   if (isPostgresMode) {
-    pgSql = neon(PG_URL);
-    for (const stmt of SCHEMA_STATEMENTS('BYTEA')) {
-      await pgSql.query(stmt, []);
+    if (isServerlessRuntime) {
+      pgSql = neon(PG_URL);
+    } else {
+      const isLocalPg =
+        PG_URL.includes('localhost') ||
+        PG_URL.includes('127.0.0.1') ||
+        process.env.PGSSLMODE === 'disable';
+      pgPool = new Pool({
+        connectionString: PG_URL,
+        ssl: isLocalPg ? false : { rejectUnauthorized: false },
+        max: 10,
+      });
     }
-    await pgSql.query(
+    for (const stmt of SCHEMA_STATEMENTS('BYTEA')) {
+      await runPgQuery(stmt, []);
+    }
+    await runPgQuery(
       `ALTER TABLE photos ADD COLUMN IF NOT EXISTS favorite INTEGER NOT NULL DEFAULT 0`,
       [],
     );
-    await pgSql.query(
+    await runPgQuery(
       `ALTER TABLE couple_rooms ADD COLUMN IF NOT EXISTS room_password_hash TEXT`,
+      [],
+    );
+    await runPgQuery(
+      `ALTER TABLE couple_rooms ADD COLUMN IF NOT EXISTS room_passkey_lookup TEXT`,
+      [],
+    );
+    await runPgQuery(
+      `ALTER TABLE couple_rooms ADD COLUMN IF NOT EXISTS room_passkey_hash TEXT`,
+      [],
+    );
+    await runPgQuery(
+      `ALTER TABLE couple_rooms ADD COLUMN IF NOT EXISTS passkey_expires_at TEXT`,
       [],
     );
     return;
@@ -221,8 +266,15 @@ async function initStoreInternal(): Promise<void> {
     sqliteInstance.exec(`ALTER TABLE photos ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0`);
   }
   const roomCols = sqliteInstance.prepare(`PRAGMA table_info(couple_rooms)`).all() as Array<{ name: string }>;
-  if (!roomCols.some((c) => c.name === 'room_password_hash')) {
-    sqliteInstance.exec(`ALTER TABLE couple_rooms ADD COLUMN room_password_hash TEXT`);
+  for (const colName of [
+    'room_password_hash',
+    'room_passkey_lookup',
+    'room_passkey_hash',
+    'passkey_expires_at',
+  ]) {
+    if (!roomCols.some((c) => c.name === colName)) {
+      sqliteInstance.exec(`ALTER TABLE couple_rooms ADD COLUMN ${colName} TEXT`);
+    }
   }
 }
 
@@ -241,8 +293,8 @@ export async function queryOne<T = Record<string, unknown>>(
   params: unknown[] = [],
 ): Promise<T | undefined> {
   await ensureStoreReady();
-  if (pgSql) {
-    const rows = (await pgSql.query(toPgPlaceholders(sqlText), params)) as T[];
+  if (isPostgresMode) {
+    const rows = await runPgQuery<T>(toPgPlaceholders(sqlText), params);
     return rows[0];
   }
   return sqliteInstance!.prepare(sqlText).get(...(params as never[])) as T | undefined;
@@ -253,16 +305,16 @@ export async function queryAll<T = Record<string, unknown>>(
   params: unknown[] = [],
 ): Promise<T[]> {
   await ensureStoreReady();
-  if (pgSql) {
-    return (await pgSql.query(toPgPlaceholders(sqlText), params)) as T[];
+  if (isPostgresMode) {
+    return runPgQuery<T>(toPgPlaceholders(sqlText), params);
   }
   return sqliteInstance!.prepare(sqlText).all(...(params as never[])) as T[];
 }
 
 export async function execute(sqlText: string, params: unknown[] = []): Promise<void> {
   await ensureStoreReady();
-  if (pgSql) {
-    await pgSql.query(toPgPlaceholders(sqlText), params);
+  if (isPostgresMode) {
+    await runPgQuery(toPgPlaceholders(sqlText), params);
     return;
   }
   sqliteInstance!.prepare(sqlText).run(...(params as never[]));
@@ -384,6 +436,9 @@ export async function getActiveRoomForUser(userId: string) {
     created_by: string;
     status: 'pending' | 'active' | 'unpaired';
     room_password_hash: string | null;
+    room_passkey_lookup: string | null;
+    room_passkey_hash: string | null;
+    passkey_expires_at: string | null;
     created_at: string;
     updated_at: string;
     role: 'creator' | 'partner';

@@ -7,12 +7,19 @@ import {
   normalizePairingCode,
   formatPairingCodeDisplay,
   extractJoinCodeFromLocation,
+  parseUnpairedRoute,
   computeExpiresAtIso,
   formatExpirationRemaining,
   filterGalleryPhotos,
 } from './validation';
 import { triggerHaptic } from './haptics';
-import { buildCssFilterString, PHOTO_FILTER_PRESETS } from './imageProcessing';
+import {
+  buildCssFilterString,
+  calculateObjectCoverCrop,
+  PHOTO_FILTER_PRESETS,
+  resolveInitialCameraFacing,
+} from './imageProcessing';
+import { buildBrowserNotificationPayload } from './notifications';
 
 test('sanitizeFilename strips directory traversal and unsafe characters', () => {
   assert.equal(sanitizeFilename('../../etc/passwd'), 'passwd.jpg');
@@ -38,23 +45,55 @@ test('validatePhotoFile accepts valid formats and rejects oversized or invalid f
   assert.equal(tooBig.valid, false);
 });
 
-test('pairing code normalization, formatting, and invite link extraction work cleanly', () => {
+test('pairing code normalization, formatting, and route parsing handle reserved routes safely', () => {
   assert.equal(normalizePairingCode('ab34-cd56'), 'AB34CD56');
   assert.equal(formatPairingCodeDisplay('ab34cd56'), 'AB34-CD56');
   assert.equal(extractJoinCodeFromLocation('https://onlyus.app/?code=ab34-cd56'), 'AB34-CD56');
   assert.equal(extractJoinCodeFromLocation('https://onlyus.app/join/xy12-zk98'), 'XY12-ZK98');
   assert.equal(extractJoinCodeFromLocation('onlyus-pair:MN56PQ78'), 'MN56-PQ78');
   assert.equal(extractJoinCodeFromLocation('http://localhost:3000/'), '');
+  assert.equal(extractJoinCodeFromLocation('http://localhost:3000/join/password'), '');
+  assert.equal(extractJoinCodeFromLocation('http://localhost:3000/join/passkey'), '');
+
+  assert.deepEqual(parseUnpairedRoute('/'), { page: 'landing' });
+  assert.deepEqual(parseUnpairedRoute('/create'), { page: 'create' });
+  assert.deepEqual(parseUnpairedRoute('/join'), {
+    page: 'join',
+    mode: 'join-code',
+    prefillCode: '',
+  });
+  assert.deepEqual(parseUnpairedRoute('/join/XY12-ZK98'), {
+    page: 'join',
+    mode: 'join-code',
+    prefillCode: 'XY12-ZK98',
+  });
+  assert.deepEqual(parseUnpairedRoute('/join/password'), {
+    page: 'join',
+    mode: 'join-code',
+    prefillCode: '',
+  });
+  assert.deepEqual(parseUnpairedRoute('/join/passkey'), {
+    page: 'join',
+    mode: 'passkey',
+    prefillCode: '',
+  });
+  assert.deepEqual(parseUnpairedRoute('/?code=ab34-cd56'), {
+    page: 'join',
+    mode: 'join-code',
+    prefillCode: 'AB34-CD56',
+  });
 });
 
 test('imageProcessing filter presets build expected CSS filter strings', () => {
-  assert.equal(PHOTO_FILTER_PRESETS.length, 5);
+  assert.equal(PHOTO_FILTER_PRESETS.length, 6);
   assert.equal(buildCssFilterString('original', false), 'none');
   assert.equal(
     buildCssFilterString('original', true),
     'contrast(1.08) saturate(1.1) brightness(1.03)',
   );
-  assert.ok(buildCssFilterString('mono', true).includes('grayscale(1)'));
+  assert.ok(buildCssFilterString('sepia', false).includes('sepia('));
+  assert.ok(buildCssFilterString('grayscale', true).includes('grayscale(1)'));
+  assert.ok(buildCssFilterString('vivid', false).includes('saturate('));
 });
 
 test('formatBytes and expiration calculations return accurate values', () => {
@@ -137,3 +176,59 @@ test('triggerHaptic safely invokes navigator.vibrate when supported and returns 
   assert.equal(triggerHaptic(12, undefined), false);
 });
 
+test('resolveInitialCameraFacing defaults to front (user) and restores last opened camera', () => {
+  assert.equal(resolveInitialCameraFacing(null), 'user');
+  assert.equal(resolveInitialCameraFacing(undefined), 'user');
+  assert.equal(resolveInitialCameraFacing('user'), 'user');
+  assert.equal(resolveInitialCameraFacing('environment'), 'environment');
+  assert.equal(resolveInitialCameraFacing('unknown'), 'user');
+});
+
+test('calculateObjectCoverCrop matches CSS object-cover framing from video stream dimensions', () => {
+  // 16:9 landscape video (1920x1080) inside a 3:4 portrait viewfinder (300x400)
+  assert.deepEqual(calculateObjectCoverCrop(1920, 1080, 300, 400), {
+    sx: 555,
+    sy: 0,
+    sw: 810,
+    sh: 1080,
+  });
+
+  // 3:4 portrait video (1080x1440) inside a 4:3 landscape viewfinder (400x300)
+  assert.deepEqual(calculateObjectCoverCrop(1080, 1440, 400, 300), {
+    sx: 0,
+    sy: 315,
+    sw: 1080,
+    sh: 810,
+  });
+
+  // Matching aspect ratio stays uncropped
+  assert.deepEqual(calculateObjectCoverCrop(1200, 900, 400, 300), {
+    sx: 0,
+    sy: 0,
+    sw: 1200,
+    sh: 900,
+  });
+});
+
+test('buildBrowserNotificationPayload formats partner alert copy for messages, snaps, and pairing', () => {
+  assert.deepEqual(buildBrowserNotificationPayload({ type: 'message', senderName: 'Maya' }), {
+    title: 'Maya · OnlyUs',
+    body: 'Sent you a new private message',
+    tag: 'onlyus-chat',
+  });
+  assert.deepEqual(buildBrowserNotificationPayload({ type: 'snap', senderName: 'Liam', photoCount: 1 }), {
+    title: 'Liam · OnlyUs',
+    body: 'Sent you a new snap 📸',
+    tag: 'onlyus-snap',
+  });
+  assert.deepEqual(buildBrowserNotificationPayload({ type: 'snap', senderName: 'Liam', photoCount: 4 }), {
+    title: 'Liam · OnlyUs',
+    body: 'Sent you 4 new photos 📸',
+    tag: 'onlyus-snap',
+  });
+  assert.deepEqual(buildBrowserNotificationPayload({ type: 'pairing', senderName: 'Liam' }), {
+    title: 'OnlyUs',
+    body: 'Liam wants to join your private room',
+    tag: 'onlyus-pairing',
+  });
+});

@@ -47,8 +47,8 @@ export default defineConfig(() => {
         workbox: {
           clientsClaim: true,
           skipWaiting: true,
-          // Never cache private API routes or encrypted photo blobs in SW cache
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
+          // Never cache private API routes, WebSockets, or unbundled assets as HTML fallback
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/src\/assets\//],
           globPatterns: ['**/*.{js,css,html,svg,woff,woff2}'],
           runtimeCaching: [
             {
@@ -82,7 +82,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
@@ -108,8 +108,8 @@ export default defineConfig(() => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      hmr: false,
+      watch: null,
     },
   };
 });

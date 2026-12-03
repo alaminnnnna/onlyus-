@@ -121,6 +121,8 @@ export function formatBytes(bytes: number): string {
   return `${idx === 0 ? Math.round(value) : value.toFixed(value >= 100 ? 0 : 1)} ${units[idx]}`;
 }
 
+const RESERVED_JOIN_SEGMENTS = new Set(['password', 'passkey']);
+
 export function normalizePairingCode(raw: string): string {
   let cleaned = raw.trim();
   const urlMatch = cleaned.match(/[?&]code=([^&\s]+)/i);
@@ -128,7 +130,11 @@ export function normalizePairingCode(raw: string): string {
   if (urlMatch?.[1]) {
     cleaned = decodeURIComponent(urlMatch[1]);
   } else if (joinPathMatch?.[1]) {
-    cleaned = decodeURIComponent(joinPathMatch[1]);
+    const segment = decodeURIComponent(joinPathMatch[1]);
+    if (RESERVED_JOIN_SEGMENTS.has(segment.toLowerCase())) {
+      return '';
+    }
+    cleaned = segment;
   }
   cleaned = cleaned.replace(/^onlyus-pair:/i, '');
   return cleaned.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
@@ -143,13 +149,60 @@ export function formatPairingCodeDisplay(code: string): string {
 export function extractJoinCodeFromLocation(hrefOrPath: string): string {
   const trimmed = hrefOrPath.trim();
   if (!trimmed) return '';
+  const queryMatch = trimmed.match(/[?&]code=([^&\s]+)/i);
+  const joinPathMatch = trimmed.match(/\/join\/([A-Za-z0-9-]+)/i);
+  if (joinPathMatch?.[1] && RESERVED_JOIN_SEGMENTS.has(joinPathMatch[1].toLowerCase()) && !queryMatch) {
+    return '';
+  }
   const hasExplicitJoinPattern =
-    /[?&]code=([^&\s]+)/i.test(trimmed) ||
-    /\/join\/([A-Za-z0-9-]+)/i.test(trimmed) ||
+    Boolean(queryMatch) ||
+    Boolean(joinPathMatch) ||
     /^onlyus-pair:/i.test(trimmed);
   if (!hasExplicitJoinPattern) return '';
   const norm = normalizePairingCode(trimmed);
   return norm.length >= 6 ? formatPairingCodeDisplay(norm) : '';
+}
+
+export type UnpairedRoute =
+  | { page: 'landing' }
+  | { page: 'create' }
+  | { page: 'join'; mode: 'join-code' | 'passkey'; prefillCode: string };
+
+export function parseUnpairedRoute(pathnameWithSearch: string): UnpairedRoute {
+  const raw = pathnameWithSearch.trim() || '/';
+  let pathname = raw;
+  let search = '';
+  try {
+    const parsed = new URL(raw, 'https://onlyus.local');
+    pathname = parsed.pathname.toLowerCase();
+    search = parsed.search;
+  } catch {
+    const qIdx = raw.indexOf('?');
+    pathname = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).toLowerCase();
+    search = qIdx >= 0 ? raw.slice(qIdx) : '';
+  }
+
+  const trimmedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  const queryCode = extractJoinCodeFromLocation(search ? `/${search}` : '');
+
+  if (trimmedPath === '/create') {
+    return { page: 'create' };
+  }
+  if (trimmedPath === '/join/passkey') {
+    return { page: 'join', mode: 'passkey', prefillCode: queryCode };
+  }
+  if (trimmedPath === '/join' || trimmedPath.startsWith('/join/')) {
+    const pathCode = extractJoinCodeFromLocation(trimmedPath);
+    return {
+      page: 'join',
+      mode: 'join-code',
+      prefillCode: queryCode || pathCode,
+    };
+  }
+  if (queryCode) {
+    return { page: 'join', mode: 'join-code', prefillCode: queryCode };
+  }
+  return { page: 'landing' };
 }
 
 export function computeExpiresAtIso(

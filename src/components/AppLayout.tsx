@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, WifiOff } from 'lucide-react';
+import { Bell, Plus, WifiOff, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { ActiveWorkflow, AppTab } from '../types';
@@ -20,6 +20,9 @@ interface AppLayoutProps {
   unreadInboxCount: number;
   unreadChatCount?: number;
   toasts: ToastItem[];
+  showNotificationPrompt?: boolean;
+  onEnableNotifications?: () => void;
+  onDismissNotificationPrompt?: () => void;
   onDismissToast: (id: string) => void;
   onSelectTab: (tab: AppTab) => void;
   onStartSend: () => void;
@@ -35,6 +38,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   unreadInboxCount,
   unreadChatCount = 0,
   toasts,
+  showNotificationPrompt = false,
+  onEnableNotifications,
+  onDismissNotificationPrompt,
   onDismissToast,
   onSelectTab,
   onStartSend,
@@ -138,6 +144,42 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
               ? 'You are offline. Changes will sync when reconnected.'
               : 'Reconnecting to live updates...'}
           </span>
+        </div>
+      )}
+
+      {/* Browser Notification Permission Prompt */}
+      {showNotificationPrompt && onEnableNotifications && (
+        <div
+          data-testid="notification-permission-banner"
+          className="border-b border-[#B83B52]/20 bg-[#B83B52]/[0.05] px-4 py-2.5 dark:border-[#F4607E]/20 dark:bg-[#F4607E]/[0.08]"
+        >
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-center gap-2 text-[#161413] dark:text-[#F5F5F7]">
+              <Bell className="h-3.5 w-3.5 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />
+              <span>Allow browser notifications to get instant alerts when a new snap or message arrives.</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="enable-notifications-btn"
+                onClick={onEnableNotifications}
+                className="min-h-[32px] cursor-pointer rounded-lg bg-[#161413] px-3 font-semibold text-white hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+              >
+                Allow alerts
+              </button>
+              {onDismissNotificationPrompt && (
+                <button
+                  type="button"
+                  data-testid="dismiss-notifications-btn"
+                  onClick={onDismissNotificationPrompt}
+                  aria-label="Dismiss notification prompt"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[#66615C] hover:bg-black/5 dark:text-[#9898A2] dark:hover:bg-white/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

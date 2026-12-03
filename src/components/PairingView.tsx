@@ -1,18 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Check,
   Copy,
-  KeyRound,
+  Eye,
+  EyeOff,
+  Fingerprint,
   Link2,
-  Lock,
+  PlusCircle,
   QrCode,
   RefreshCw,
   ScanLine,
   Shield,
+  Sparkles,
+  User,
   UserCheck,
 } from 'lucide-react';
-import { ApiError, api, setInMemoryAuthToken } from '../lib/api';
+import { AnimatePresence, motion } from 'motion/react';
+import { api, setInMemoryAuthToken } from '../lib/api';
 import {
   createWrappedRoomKeysForPairing,
   generateDeviceIdentity,
@@ -22,21 +28,29 @@ import {
   storePrivateKeyForUser,
   storeRoomKey,
 } from '../lib/crypto';
+import { triggerHaptic } from '../lib/haptics';
 import {
-  extractJoinCodeFromLocation,
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+} from '../lib/notifications';
+import {
   formatPairingCodeDisplay,
   normalizePairingCode,
 } from '../lib/validation';
 import type { UserSnapshot } from '../types';
 import { QrScannerModal } from './QrScannerModal';
 
+export type JoinRouteMode = 'join-code' | 'passkey';
+
 interface PairingViewProps {
+  routePage: 'create' | 'join';
+  joinMode: JoinRouteMode;
+  prefillCode?: string;
   snapshot: UserSnapshot | null;
   privateKey: CryptoKey | null;
   onAuthenticated: (snapshot: UserSnapshot, privateKey: CryptoKey) => void;
   onUpdated: (snapshot: UserSnapshot) => void;
-  onBackToOverview?: () => void;
-  focusCodeOnMount?: boolean;
+  onNavigateRoute: (path: string) => void;
 }
 
 function getDeviceLabel(): string {
@@ -48,48 +62,92 @@ function getDeviceLabel(): string {
   return 'Web Browser';
 }
 
+const PASSKEY_ADJECTIVES = ['Velvet', 'Amber', 'Linen', 'Solstice', 'Harbor', 'Cedar', 'Silver', 'Lunar'];
+const PASSKEY_NOUNS = ['Moon', 'Haven', 'Studio', 'River', 'Orchard', 'Cove', 'Lantern', 'Cloud'];
+
+function generateReadablePasskey(): string {
+  const adj = PASSKEY_ADJECTIVES[Math.floor(Math.random() * PASSKEY_ADJECTIVES.length)];
+  const noun = PASSKEY_NOUNS[Math.floor(Math.random() * PASSKEY_NOUNS.length)];
+  const num = Math.floor(100 + Math.random() * 900);
+  return `${adj}-${noun}-${num}`;
+}
+
 export const PairingView: React.FC<PairingViewProps> = ({
+  routePage,
+  joinMode,
+  prefillCode = '',
   snapshot,
   privateKey,
   onAuthenticated,
   onUpdated,
-  onBackToOverview,
-  focusCodeOnMount = false,
+  onNavigateRoute,
 }) => {
   const [displayName, setDisplayName] = useState(snapshot?.user.displayName ?? '');
   const [adultConfirmed, setAdultConfirmed] = useState(true);
-  const [createPassword, setCreatePassword] = useState('');
-  const [joinPassword, setJoinPassword] = useState('');
-  const [showJoinPassword, setShowJoinPassword] = useState(false);
-  const [scannerOpen, setScannerOpen] = useState(false);
+  // Step 1 = Name, Step 2 = Create / Join method
+  const [formStep, setFormStep] = useState<'name' | 'connect'>(() =>
+    snapshot && privateKey ? 'connect' : 'name',
+  );
 
+  // Create Room + optional passkey state (no passwords)
+  const [showPasskeyOption, setShowPasskeyOption] = useState(false);
+  const [createPasskey, setCreatePasskey] = useState('');
+  const [createdPasskeyDisplay, setCreatedPasskeyDisplay] = useState<string | null>(null);
+
+  // Join by Code / QR state
+  const [inputCode, setInputCode] = useState<string>(prefillCode);
+
+  // Join with Passkey state
+  const [inputPasskey, setInputPasskey] = useState('');
+  const [showPasskey, setShowPasskey] = useState(false);
+
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [createdCode, setCreatedCode] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<string | null>(snapshot?.room?.codeExpiresAt ?? null);
-  const [inputCode, setInputCode] = useState<string>(() =>
-    typeof window !== 'undefined' ? extractJoinCodeFromLocation(window.location.href) : '',
-  );
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPasskey, setCopiedPasskey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remainingText, setRemainingText] = useState<string>('');
 
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const adultCheckRef = useRef<HTMLInputElement | null>(null);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
-  const joinPwdInputRef = useRef<HTMLInputElement | null>(null);
+  const passkeyInputRef = useRef<HTMLInputElement | null>(null);
 
   const room = snapshot?.room ?? null;
 
   useEffect(() => {
-    if (focusCodeOnMount && !room) {
-      window.setTimeout(() => {
-        codeInputRef.current?.focus();
-      }, 120);
+    setError(null);
+    if (prefillCode) {
+      setInputCode((prev) => prev || prefillCode);
     }
-  }, [focusCodeOnMount, room]);
+  }, [routePage, joinMode, prefillCode]);
 
-  // Restore saved pending code & QR across reloads so creator never loses their active code
+  useEffect(() => {
+    if (snapshot && privateKey) {
+      setFormStep('connect');
+    }
+  }, [snapshot, privateKey]);
+
+  useEffect(() => {
+    if (room) return;
+    const timer = window.setTimeout(() => {
+      if (formStep === 'name') {
+        nameInputRef.current?.focus();
+      } else if (routePage === 'join') {
+        if (joinMode === 'join-code') {
+          codeInputRef.current?.focus();
+        } else {
+          passkeyInputRef.current?.focus();
+        }
+      }
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [formStep, routePage, joinMode, room]);
+
   useEffect(() => {
     if (!room || room.status !== 'pending' || room.role !== 'creator') {
       return;
@@ -140,10 +198,16 @@ export const PairingView: React.FC<PairingViewProps> = ({
   const ensureIdentity = async (fallbackName: string): Promise<{
     snap: UserSnapshot;
     privKey: CryptoKey;
-    createdNew: boolean;
   } | null> => {
+    const cleanName = displayName.trim() || fallbackName;
+
     if (snapshot && privateKey) {
-      return { snap: snapshot, privKey: privateKey, createdNew: false };
+      if (displayName.trim() && displayName.trim() !== snapshot.user.displayName) {
+        const updated = await api.updateProfile(cleanName);
+        onUpdated(updated);
+        return { snap: updated, privKey: privateKey };
+      }
+      return { snap: snapshot, privKey: privateKey };
     }
 
     if (!adultConfirmed) {
@@ -156,10 +220,9 @@ export const PairingView: React.FC<PairingViewProps> = ({
       return null;
     }
 
-    const resolvedName = displayName.trim() || fallbackName;
     const identity = await generateDeviceIdentity();
     const res = await api.quickStart({
-      displayName: resolvedName,
+      displayName: cleanName,
       adultConfirmed: true,
       publicKeyJwk: identity.publicKeyJwk,
       deviceName: getDeviceLabel(),
@@ -178,19 +241,44 @@ export const PairingView: React.FC<PairingViewProps> = ({
     };
 
     onAuthenticated(baseSnap, identity.privateKey);
-
-    return {
-      snap: baseSnap,
-      privKey: identity.privateKey,
-      createdNew: true,
-    };
+    return { snap: baseSnap, privKey: identity.privateKey };
   };
 
-  const handleCreateConnection = async () => {
+  const handleCompleteNameStep = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
-    const trimmedPwd = createPassword.trim();
-    if (trimmedPwd && trimmedPwd.length < 4) {
-      setError('Room password must be at least 4 characters (or leave blank).');
+    if (!adultConfirmed) {
+      setError('Check the 18+ confirmation box to continue.');
+      adultCheckRef.current?.focus();
+      return;
+    }
+    triggerHaptic(8);
+    if (getBrowserNotificationPermission() === 'default') {
+      void requestBrowserNotificationPermission();
+    }
+    if (snapshot && privateKey && displayName.trim() && displayName.trim() !== snapshot.user.displayName) {
+      setBusy(true);
+      try {
+        const updated = await api.updateProfile(displayName.trim());
+        onUpdated(updated);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not update your name.');
+        setBusy(false);
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    setFormStep('connect');
+  };
+
+  const handleCreateConnection = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setError(null);
+    const trimmedPasskey = createPasskey.trim();
+
+    if (trimmedPasskey && trimmedPasskey.length < 6) {
+      setError('Room passkey must be at least 6 characters (or leave blank).');
       return;
     }
 
@@ -201,10 +289,13 @@ export const PairingView: React.FC<PairingViewProps> = ({
         setBusy(false);
         return;
       }
-      const res = await api.createPairing(trimmedPwd || undefined);
+      const res = await api.createPairing({
+        roomPasskey: trimmedPasskey || undefined,
+      });
       setCreatedCode(res.code);
       setQrDataUrl(res.qrDataUrl);
       setExpiresAt(res.expiresAt);
+      setCreatedPasskeyDisplay(trimmedPasskey || null);
       await storePendingInvite({
         roomId: res.roomId,
         code: res.code,
@@ -213,17 +304,18 @@ export const PairingView: React.FC<PairingViewProps> = ({
       });
       onUpdated(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create connection.');
+      setError(err instanceof Error ? err.message : 'Could not create room.');
     } finally {
       setBusy(false);
     }
   };
 
-  const submitJoinWithCode = async (rawCode: string, pwd?: string) => {
+  const handleJoinWithCode = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
-    const normalized = normalizePairingCode(rawCode);
+    const normalized = normalizePairingCode(inputCode);
     if (normalized.length < 6) {
-      setError('Enter the 8-character pairing code from your partner.');
+      setError('Enter the 8-character invite code or scan your partner’s QR code.');
       codeInputRef.current?.focus();
       return;
     }
@@ -235,22 +327,39 @@ export const PairingView: React.FC<PairingViewProps> = ({
         setBusy(false);
         return;
       }
-      const res = await api.joinPairing(normalized, pwd?.trim() || undefined);
+      const res = await api.joinPairing(normalized);
       onUpdated(res);
     } catch (err) {
-      if (err instanceof ApiError && err.requiresPassword) {
-        setShowJoinPassword(true);
-        window.setTimeout(() => joinPwdInputRef.current?.focus(), 60);
-      }
-      setError(err instanceof Error ? err.message : 'Could not join connection.');
+      setError(err instanceof Error ? err.message : 'Could not send join request.');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleJoin = async (e: React.FormEvent) => {
+  const handleJoinWithPasskey = async (e: React.FormEvent) => {
     e.preventDefault();
-    await submitJoinWithCode(inputCode, joinPassword);
+    setError(null);
+    const trimmed = inputPasskey.trim();
+    if (trimmed.length < 6) {
+      setError('Enter the 6+ character shared room passkey.');
+      passkeyInputRef.current?.focus();
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const idResult = await ensureIdentity('Partner B');
+      if (!idResult) {
+        setBusy(false);
+        return;
+      }
+      const res = await api.joinPairingByPasskey(trimmed);
+      onUpdated(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not connect with passkey.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleApprove = async () => {
@@ -258,6 +367,7 @@ export const PairingView: React.FC<PairingViewProps> = ({
     setError(null);
     setBusy(true);
     try {
+      triggerHaptic(14);
       const wrapped = await createWrappedRoomKeysForPairing(
         privateKey,
         snapshot.user.publicKeyJwk,
@@ -279,21 +389,7 @@ export const PairingView: React.FC<PairingViewProps> = ({
     }
   };
 
-  const handleConfirm = async () => {
-    if (!room) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await api.confirmPairing(room.id);
-      onUpdated(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not confirm pairing.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCancelPending = async () => {
+  const handleCancelPending = async (redirectPath?: string) => {
     setError(null);
     setBusy(true);
     try {
@@ -301,8 +397,12 @@ export const PairingView: React.FC<PairingViewProps> = ({
       setCreatedCode(null);
       setQrDataUrl(null);
       setExpiresAt(null);
+      setCreatedPasskeyDisplay(null);
       await storePendingInvite(null);
       onUpdated(res);
+      if (redirectPath) {
+        onNavigateRoute(redirectPath);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not cancel request.');
     } finally {
@@ -322,7 +422,7 @@ export const PairingView: React.FC<PairingViewProps> = ({
   };
 
   const directInviteUrl = createdCode
-    ? `${window.location.origin}/?code=${formatPairingCodeDisplay(createdCode)}`
+    ? `${window.location.origin}/join/${formatPairingCodeDisplay(createdCode)}`
     : '';
 
   const handleCopyLink = async () => {
@@ -336,40 +436,90 @@ export const PairingView: React.FC<PairingViewProps> = ({
     }
   };
 
-  const activeStep = !room ? 1 : room.status === 'pending' && !room.partner && !room.approved ? 2 : 3;
+  const handleCopyPasskey = async () => {
+    if (!createdPasskeyDisplay) return;
+    try {
+      await navigator.clipboard.writeText(createdPasskeyDisplay);
+      setCopiedPasskey(true);
+      setTimeout(() => setCopiedPasskey(false), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
+  const joinRouteTabs: Array<{
+    id: JoinRouteMode;
+    path: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'join-code', path: '/join', label: 'Code / QR', icon: QrCode },
+    { id: 'passkey', path: '/join/passkey', label: 'Passkey', icon: Fingerprint },
+  ];
+
+  const isCreateFlow = room ? room.role === 'creator' : routePage === 'create';
+  const activeStep = room ? 3 : formStep === 'name' ? 1 : 2;
+  const resolvedDisplayName = displayName.trim() || snapshot?.user.displayName || (isCreateFlow ? 'Partner A' : 'Partner B');
 
   return (
-    <div className="min-h-screen bg-[#FAF9F7] px-4 py-6 text-[#161413] dark:bg-[#09090B] dark:text-[#F5F5F7] sm:py-10">
+    <div
+      data-testid={isCreateFlow ? 'create-room-page' : 'join-room-page'}
+      className="min-h-screen bg-[#FAF9F7] px-4 py-6 text-[#161413] dark:bg-[#09090B] dark:text-[#F5F5F7] sm:py-10"
+    >
       <div className="mx-auto max-w-5xl">
-        {/* Top Wordmark */}
-        <header className="mb-6 flex items-center justify-between gap-4 border-b border-[#E9E6E1] pb-4 dark:border-white/[0.08] lg:mb-10">
+        {/* Top Wordmark + Route Switcher */}
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[#E9E6E1] pb-4 dark:border-white/[0.08] lg:mb-10">
           <div className="flex items-baseline gap-2.5">
-            <span className="font-display text-2xl font-semibold tracking-tight">
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('/')}
+              className="cursor-pointer font-display text-2xl font-semibold tracking-tight"
+            >
               OnlyUs<span className="text-[#B83B52] dark:text-[#F4607E]">.</span>
-            </span>
-            <span className="text-xs text-[#66615C] dark:text-[#9898A2]">
-              {snapshot ? `Device: ${snapshot.user.displayName}` : 'Only between us.'}
+            </button>
+            <span className="rounded-md bg-[#F3F0EC] px-2 py-0.5 font-mono text-[11px] font-medium text-[#66615C] dark:bg-white/[0.07] dark:text-[#9898A2]">
+              {isCreateFlow ? '/create' : joinMode === 'passkey' ? '/join/passkey' : '/join'}
             </span>
           </div>
-          <div className="flex items-center gap-4">
-            <span className="hidden font-mono text-[11px] text-[#66615C] dark:text-[#9898A2] sm:inline">
-              End-to-End Encrypted · 1:1
-            </span>
-            {onBackToOverview && (
+
+          <div className="flex items-center gap-2.5">
+            {!room && (
               <button
                 type="button"
-                onClick={onBackToOverview}
-                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#E9E6E1] bg-white px-3 text-xs font-medium text-[#161413] transition-colors hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#121216] dark:text-[#F5F5F7] dark:hover:bg-[#19191F]"
+                data-testid={isCreateFlow ? 'switch-to-join-route' : 'switch-to-create-route'}
+                onClick={() => {
+                  triggerHaptic(6);
+                  onNavigateRoute(isCreateFlow ? '/join' : '/create');
+                }}
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#B83B52]/30 bg-[#B83B52]/[0.06] px-3 text-xs font-semibold text-[#B83B52] transition-colors hover:bg-[#B83B52]/[0.12] dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.1] dark:text-[#F4607E] dark:hover:bg-[#F4607E]/[0.18]"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Overview</span>
+                {isCreateFlow ? (
+                  <>
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>Join a room</span>
+                  </>
+                ) : (
+                  <>
+                    <PlusCircle className="h-3.5 w-3.5" />
+                    <span>Create a room</span>
+                  </>
+                )}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('/')}
+              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#E9E6E1] bg-white px-3 text-xs font-medium text-[#161413] transition-colors hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#121216] dark:text-[#F5F5F7] dark:hover:bg-[#19191F]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Overview</span>
+            </button>
           </div>
         </header>
 
         <div className="grid gap-8 lg:grid-cols-12 lg:items-start lg:gap-12">
-          {/* Desktop Editorial Panel */}
+          {/* Editorial Side Panel */}
           <aside className="order-2 space-y-6 lg:order-1 lg:col-span-5">
             <div className="overflow-hidden rounded-2xl border border-[#E9E6E1] bg-gradient-to-br from-[#F3EFE9] via-[#EBE4DC] to-[#E2D8CE] dark:border-white/[0.09] dark:from-[#16161B] dark:to-[#0F0F13]">
               <div className="aspect-[4/3] w-full overflow-hidden lg:aspect-[3/4]">
@@ -380,7 +530,7 @@ export const PairingView: React.FC<PairingViewProps> = ({
                 />
               </div>
               <div className="flex items-center justify-between border-t border-[#E9E6E1]/80 bg-white/80 px-4 py-3 text-xs text-[#66615C] backdrop-blur-sm dark:border-white/[0.08] dark:bg-[#121216]/90 dark:text-[#9898A2]">
-                <span>Two paired keys, one private room</span>
+                <span>{isCreateFlow ? 'Host a private 1:1 room' : 'Join your partner'}</span>
                 <span className="font-mono text-[11px]">AES-256-GCM</span>
               </div>
             </div>
@@ -389,38 +539,43 @@ export const PairingView: React.FC<PairingViewProps> = ({
               <li className="flex items-start gap-3 py-3">
                 <span className="font-mono text-[11px] text-[#B83B52] dark:text-[#F4607E]">01</span>
                 <div>
-                  <p className="font-medium text-[#161413] dark:text-[#F5F5F7]">Create, link, or scan QR</p>
+                  <p className="font-medium text-[#161413] dark:text-[#F5F5F7]">Enter your name</p>
                   <p className="mt-0.5 text-[#66615C] dark:text-[#9898A2]">
-                    No account or name required. Share a direct invite link or scan your partner&apos;s QR code.
+                    Pick the name your partner sees when connecting — no email or password needed.
                   </p>
                 </div>
               </li>
               <li className="flex items-start gap-3 py-3">
                 <span className="font-mono text-[11px] text-[#B83B52] dark:text-[#F4607E]">02</span>
                 <div>
-                  <p className="font-medium text-[#161413] dark:text-[#F5F5F7]">Optional room password lock</p>
+                  <p className="font-medium text-[#161413] dark:text-[#F5F5F7]">
+                    {isCreateFlow ? 'Create invite + optional passkey' : 'Send join request'}
+                  </p>
                   <p className="mt-0.5 text-[#66615C] dark:text-[#9898A2]">
-                    Protect your room with a shared password verified securely before opening.
+                    {isCreateFlow
+                      ? 'Generate a code, QR, or link—with an optional passkey phrase underneath.'
+                      : 'Enter the invite code, scan their QR, or type their shared passkey.'}
                   </p>
                 </div>
               </li>
               <li className="flex items-start gap-3 py-3">
                 <span className="font-mono text-[11px] text-[#B83B52] dark:text-[#F4607E]">03</span>
                 <div>
-                  <p className="font-medium text-[#161413] dark:text-[#F5F5F7]">Photos, instant camera &amp; chat</p>
+                  <p className="font-medium text-[#161413] dark:text-[#F5F5F7]">One-tap approval</p>
                   <p className="mt-0.5 text-[#66615C] dark:text-[#9898A2]">
-                    Send batches, snap mirrored shots live, and message privately in real time.
+                    When your partner requests to join, tap Approve and you both enter immediately.
                   </p>
                 </div>
               </li>
             </ol>
           </aside>
 
-          {/* Primary Pairing Card */}
+          {/* Primary Dedicated Stepped Card */}
           <section className="animate-fade-up order-1 rounded-3xl border border-[#E9E6E1] bg-white p-6 shadow-xs dark:border-white/[0.09] dark:bg-[#121216] sm:p-8 lg:order-2 lg:col-span-7">
+            {/* Step Progress Header */}
             <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#B83B52] dark:text-[#F4607E]">
-                Step {activeStep} of 3
+                {isCreateFlow ? 'Create Room' : 'Join Room'} · Step {activeStep} of 3
               </span>
               <div className="flex items-center gap-1.5" aria-hidden="true">
                 {[1, 2, 3].map((step) => (
@@ -428,20 +583,13 @@ export const PairingView: React.FC<PairingViewProps> = ({
                     key={step}
                     className={`h-1.5 rounded-full transition-all ${
                       step <= activeStep
-                        ? 'w-5 bg-[#B83B52] dark:bg-[#F4607E]'
+                        ? 'w-6 bg-[#B83B52] dark:bg-[#F4607E]'
                         : 'w-2 bg-[#E9E6E1] dark:bg-white/[0.12]'
                     }`}
                   />
                 ))}
               </div>
             </div>
-
-            <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight sm:text-3xl">
-              Connect with your partner
-            </h1>
-            <p className="mt-2 text-sm leading-relaxed text-[#66615C] dark:text-[#9898A2]">
-              No sign-up or email needed. Pair two browsers once and keep your shared room connected.
-            </p>
 
             {error && (
               <div
@@ -452,195 +600,259 @@ export const PairingView: React.FC<PairingViewProps> = ({
               </div>
             )}
 
-            {/* Case 1: Creator waiting for partner or partner requested */}
-            {room && room.status === 'pending' && room.role === 'creator' ? (
-              <div className="mt-6 space-y-5">
-                {room.partner ? (
-                  <div className="rounded-2xl border border-[#B83B52]/30 bg-[#B83B52]/[0.04] p-4 dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.07]">
-                    <div className="flex items-start gap-3">
-                      <UserCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />
-                      <div>
-                        <p className="text-sm font-semibold text-[#161413] dark:text-[#F5F5F7]">
-                          {room.partner.displayName} wants to connect with you
-                        </p>
-                        <p className="mt-1 text-xs text-[#66615C] dark:text-[#9898A2]">
-                          Approve to establish your permanent shared encryption key.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleApprove}
-                        className="min-h-[48px] flex-1 cursor-pointer rounded-xl bg-[#161413] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
-                      >
-                        {busy ? 'Approving...' : 'Approve connection'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleCancelPending}
-                        className="min-h-[48px] cursor-pointer rounded-xl border border-[#E9E6E1] bg-white px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#22222A]"
-                      >
-                        Decline
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {createdCode ? (
-                      <div className="flex flex-col items-center rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7] p-5 text-center dark:border-white/[0.08] dark:bg-[#0D0D11]">
-                        {qrDataUrl && (
-                          <img
-                            src={qrDataUrl}
-                            alt="Pairing QR code"
-                            className="h-44 w-44 rounded-xl border border-[#E9E6E1] bg-white p-2 shadow-xs"
-                          />
-                        )}
-                        <p className="mt-4 text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                          Partner can scan this QR or open your direct link
-                        </p>
-                        <div className="mt-2 flex items-center gap-2">
-                          <span
-                            data-testid="pairing-code-display"
-                            className="font-mono text-2xl font-semibold tracking-wider text-[#161413] dark:text-[#F5F5F7]"
-                          >
-                            {formatPairingCodeDisplay(createdCode)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleCopyCode}
-                            aria-label="Copy pairing code"
-                            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#E9E6E1] bg-white text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7]"
-                          >
-                            {copiedCode ? (
-                              <Check className="h-4 w-4 text-[#B83B52] dark:text-[#F4607E]" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                          </button>
-                        </div>
-
-                        <div className="mt-3 flex w-full max-w-sm items-center gap-2 rounded-xl border border-[#E9E6E1] bg-white px-3 py-2 text-left dark:border-white/[0.08] dark:bg-[#141418]">
-                          <Link2 className="h-3.5 w-3.5 shrink-0 text-[#66615C] dark:text-[#9898A2]" />
-                          <span
-                            data-testid="direct-invite-link"
-                            className="min-w-0 flex-1 truncate font-mono text-[11px] text-[#66615C] dark:text-[#9898A2]"
-                          >
-                            {directInviteUrl}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleCopyLink}
-                            className="shrink-0 cursor-pointer rounded-md bg-[#FAF9F7] px-2.5 py-1 text-[11px] font-semibold text-[#161413] hover:bg-[#EFECE7] dark:bg-white/[0.08] dark:text-[#F5F5F7] dark:hover:bg-white/[0.15]"
-                          >
-                            {copiedLink ? 'Copied' : 'Copy link'}
-                          </button>
-                        </div>
-
-                        {remainingText && (
-                          <p className="mt-2.5 font-mono text-xs tabular-nums text-[#66615C] dark:text-[#9898A2]">
-                            Expires in {remainingText}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] p-4 text-sm text-[#66615C] dark:border-white/[0.08] dark:bg-[#0D0D11] dark:text-[#9898A2]">
-                        Waiting for your partner to join with your code{remainingText ? ` (expires in ${remainingText})` : ''}.
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleCreateConnection}
-                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-[#E9E6E1] px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:text-[#F5F5F7] dark:hover:bg-[#19191F]"
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                        <span>New code</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleCancelPending}
-                        className="min-h-[44px] cursor-pointer rounded-xl px-4 text-sm font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
-                      >
-                        Enter partner&apos;s code instead
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : room && room.status === 'pending' && room.role === 'partner' ? (
-              /* Case 2: Partner joined and waiting for approval or ready to confirm */
-              <div className="mt-6 space-y-4">
-                {room.approved ? (
-                  <div className="rounded-2xl border border-[#B83B52]/30 bg-[#B83B52]/[0.04] p-4 dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.07]">
-                    <div className="flex items-start gap-3">
-                      <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />
-                      <div>
-                        <p className="text-sm font-semibold text-[#161413] dark:text-[#F5F5F7]">
-                          {room.partner?.displayName || 'Your partner'} approved the connection
-                        </p>
-                        <p className="mt-1 text-xs text-[#66615C] dark:text-[#9898A2]">
-                          Confirm to activate your persistent private space.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleConfirm}
-                        className="min-h-[48px] flex-1 cursor-pointer rounded-xl bg-[#161413] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
-                      >
-                        {busy ? 'Activating...' : 'Confirm & enter room'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleCancelPending}
-                        className="min-h-[48px] cursor-pointer rounded-xl border border-[#E9E6E1] bg-white px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7] p-4 dark:border-white/[0.08] dark:bg-[#0D0D11]">
-                    <p className="text-sm font-medium text-[#161413] dark:text-[#F5F5F7]">
-                      Waiting for {room.partner?.displayName || 'your partner'} to approve...
+            <AnimatePresence mode="wait">
+              {/* STEP 3A: CREATOR PENDING / INCOMING JOIN REQUEST */}
+              {room && room.status === 'pending' && room.role === 'creator' ? (
+                <motion.div
+                  key="step-creator-pending"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  className="mt-4 space-y-5"
+                >
+                  <div>
+                    <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                      {room.partner ? 'Partner join request' : 'Invite your partner'}
+                    </h1>
+                    <p className="mt-1.5 text-sm text-[#66615C] dark:text-[#9898A2]">
+                      {room.partner
+                        ? 'Review the request below and tap Approve to open your private room together.'
+                        : 'Share your invite code, QR, or link. Their join request will appear right here.'}
                     </p>
-                    <p className="mt-1 text-xs text-[#66615C] dark:text-[#9898A2]">
-                      This page updates automatically as soon as they approve.
+                  </div>
+
+                  {room.partner ? (
+                    <div
+                      data-testid="creator-approval-card"
+                      className="rounded-2xl border border-[#B83B52]/35 bg-[#B83B52]/[0.05] p-5 dark:border-[#F4607E]/35 dark:bg-[#F4607E]/[0.08]"
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#B83B52] text-white dark:bg-[#F4607E] dark:text-[#09090B]">
+                          <UserCheck className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <p className="text-base font-semibold text-[#161413] dark:text-[#F5F5F7]">
+                            {room.partner.displayName} wants to join
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-[#66615C] dark:text-[#9898A2]">
+                            Once you approve, both of you enter your encrypted room immediately.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleApprove}
+                          data-testid="approve-join-btn"
+                          className="min-h-[48px] flex-1 cursor-pointer rounded-xl bg-[#161413] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+                        >
+                          {busy ? 'Opening room...' : 'Approve & Enter Room'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleCancelPending()}
+                          className="min-h-[48px] cursor-pointer rounded-xl border border-[#E9E6E1] bg-white px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#22222A]"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {createdCode ? (
+                        <div className="flex flex-col items-center rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7] p-5 text-center dark:border-white/[0.08] dark:bg-[#0D0D11]">
+                          {qrDataUrl && (
+                            <img
+                              src={qrDataUrl}
+                              alt="Pairing QR code"
+                              className="h-44 w-44 rounded-xl border border-[#E9E6E1] bg-white p-2 shadow-xs"
+                            />
+                          )}
+                          <p className="mt-4 text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
+                            Scan QR or share this code with your partner
+                          </p>
+                          <div className="mt-2 flex items-center gap-2">
+                            <span
+                              data-testid="pairing-code-display"
+                              className="font-mono text-2xl font-semibold tracking-wider text-[#161413] dark:text-[#F5F5F7]"
+                            >
+                              {formatPairingCodeDisplay(createdCode)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCopyCode}
+                              aria-label="Copy pairing code"
+                              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#E9E6E1] bg-white text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7]"
+                            >
+                              {copiedCode ? (
+                                <Check className="h-4 w-4 text-[#B83B52] dark:text-[#F4607E]" />
+                              ) : (
+                                <Copy className="h-4 w-4" />
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="mt-3 flex w-full max-w-sm items-center gap-2 rounded-xl border border-[#E9E6E1] bg-white px-3 py-2 text-left dark:border-white/[0.08] dark:bg-[#141418]">
+                            <Link2 className="h-3.5 w-3.5 shrink-0 text-[#66615C] dark:text-[#9898A2]" />
+                            <span
+                              data-testid="direct-invite-link"
+                              className="min-w-0 flex-1 truncate font-mono text-[11px] text-[#66615C] dark:text-[#9898A2]"
+                            >
+                              {directInviteUrl}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleCopyLink}
+                              className="shrink-0 cursor-pointer rounded-md bg-[#FAF9F7] px-2.5 py-1 text-[11px] font-semibold text-[#161413] hover:bg-[#EFECE7] dark:bg-white/[0.08] dark:text-[#F5F5F7] dark:hover:bg-white/[0.15]"
+                            >
+                              {copiedLink ? 'Copied' : 'Copy link'}
+                            </button>
+                          </div>
+
+                          {createdPasskeyDisplay && (
+                            <div className="mt-2.5 flex w-full max-w-sm items-center justify-between gap-2 rounded-xl border border-[#B83B52]/25 bg-[#B83B52]/[0.05] px-3 py-2 text-left dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.08]">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <Fingerprint className="h-3.5 w-3.5 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />
+                                <span className="truncate font-mono text-xs font-medium text-[#161413] dark:text-[#F5F5F7]">
+                                  Passkey: {createdPasskeyDisplay}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={handleCopyPasskey}
+                                className="shrink-0 cursor-pointer rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#161413] dark:bg-[#19191F] dark:text-[#F5F5F7]"
+                              >
+                                {copiedPasskey ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
+                          )}
+
+                          {remainingText && (
+                            <p className="mt-2.5 font-mono text-xs tabular-nums text-[#66615C] dark:text-[#9898A2]">
+                              Expires in {remainingText}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] p-4 text-sm text-[#66615C] dark:border-white/[0.08] dark:bg-[#0D0D11] dark:text-[#9898A2]">
+                          Waiting for your partner to join with your code{remainingText ? ` (expires in ${remainingText})` : ''}.
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleCreateConnection()}
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-[#E9E6E1] px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:text-[#F5F5F7] dark:hover:bg-[#19191F]"
+                        >
+                          <RefreshCw className="h-4 w-4" />
+                          <span>New code</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleCancelPending('/join')}
+                          className="min-h-[44px] cursor-pointer rounded-xl px-4 text-sm font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
+                        >
+                          Join a room instead
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </motion.div>
+              ) : room && room.status === 'pending' && room.role === 'partner' ? (
+                /* STEP 3B: PARTNER WAITING FOR CREATOR APPROVAL (NO EXTRA CONFIRM STEP!) */
+                <motion.div
+                  key="step-partner-waiting"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  className="mt-4 space-y-5"
+                >
+                  <div>
+                    <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                      Waiting for approval
+                    </h1>
+                    <p className="mt-1.5 text-sm text-[#66615C] dark:text-[#9898A2]">
+                      Your join request is sitting on {room.partner?.displayName || 'your partner'}’s screen.
+                    </p>
+                  </div>
+
+                  <div
+                    data-testid="partner-waiting-card"
+                    className="rounded-2xl border border-[#B83B52]/25 bg-[#FAF9F7] p-5 dark:border-[#F4607E]/25 dark:bg-[#0D0D11]"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="relative flex h-3 w-3 shrink-0">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#B83B52] opacity-75 dark:bg-[#F4607E]" />
+                        <span className="relative inline-flex h-3 w-3 rounded-full bg-[#B83B52] dark:bg-[#F4607E]" />
+                      </span>
+                      <p className="text-sm font-semibold text-[#161413] dark:text-[#F5F5F7]">
+                        Waiting for {room.partner?.displayName || 'your partner'} to tap Approve...
+                      </p>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-[#66615C] dark:text-[#9898A2]">
+                      As soon as they accept your request, this page opens your private room automatically.
                     </p>
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={handleCancelPending}
+                      onClick={() => void handleCancelPending()}
                       className="mt-4 min-h-[44px] cursor-pointer rounded-xl border border-[#E9E6E1] bg-white px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7]"
                     >
                       Cancel request
                     </button>
                   </div>
-                )}
-              </div>
-            ) : (
-              /* Case 3: Ready to create connection or enter/scan pairing code */
-              <div className="mt-6 space-y-5">
-                {(!snapshot || !privateKey) && (
-                  <div className="space-y-3.5">
+                </motion.div>
+              ) : formStep === 'name' ? (
+                /* STEP 1: DEDICATED NAME SCREEN (CLEAN & FOCUSED) */
+                <motion.form
+                  key="step-name"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  onSubmit={handleCompleteNameStep}
+                  data-testid="pairing-step-name"
+                  className="mt-4 space-y-5"
+                >
+                  <div>
+                    <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                      {isCreateFlow ? 'First, what’s your name?' : 'What’s your name?'}
+                    </h1>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#66615C] dark:text-[#9898A2]">
+                      {isCreateFlow
+                        ? 'Your partner sees this name when you invite them. Next, you’ll create your room.'
+                        : 'Your partner will see this name on their approval request.'}
+                    </p>
+                  </div>
+
+                  {!isCreateFlow && prefillCode && (
+                    <div className="inline-flex items-center gap-2 rounded-xl border border-[#B83B52]/25 bg-[#B83B52]/[0.06] px-3 py-2 text-xs font-medium text-[#B83B52] dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.08] dark:text-[#F4607E]">
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Invite code ready: {prefillCode}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-4 rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7]/70 p-5 dark:border-white/[0.08] dark:bg-[#16161B]">
                     <div>
                       <label
                         htmlFor="quick-display-name"
                         className="mb-1.5 flex items-center justify-between text-xs font-medium text-[#66615C] dark:text-[#9898A2]"
                       >
-                        <span>Your name</span>
-                        <span className="font-normal">Optional — can be edited later</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <User className="h-3.5 w-3.5" />
+                          <span>Your name</span>
+                        </span>
+                        <span className="font-normal">Optional</span>
                       </label>
                       <input
+                        ref={nameInputRef}
                         id="quick-display-name"
                         type="text"
                         maxLength={60}
@@ -649,8 +861,8 @@ export const PairingView: React.FC<PairingViewProps> = ({
                           setDisplayName(e.target.value);
                           if (error) setError(null);
                         }}
-                        placeholder="Alex (optional)"
-                        className="min-h-[46px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3.5 text-sm text-[#161413] outline-none transition-colors focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
+                        placeholder={isCreateFlow ? 'e.g. Maya' : 'e.g. Liam'}
+                        className="min-h-[48px] w-full rounded-xl border border-[#E9E6E1] bg-white px-4 text-base text-[#161413] outline-none transition-colors focus:border-[#B83B52] dark:border-white/[0.1] dark:bg-[#0D0D11] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
                       />
                     </div>
 
@@ -669,135 +881,311 @@ export const PairingView: React.FC<PairingViewProps> = ({
                       <span>I confirm I am 18+ and sharing privately with a consenting adult partner.</span>
                     </label>
                   </div>
-                )}
-
-                {/* Join by Code, Direct Link, or Live QR Scan */}
-                <form onSubmit={handleJoin} className="space-y-3 rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7]/70 p-4 dark:border-white/[0.08] dark:bg-[#16161B]">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="pairing-code-input"
-                      className="text-sm font-medium text-[#161413] dark:text-[#F5F5F7]"
-                    >
-                      Join with code, link, or QR
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setScannerOpen(true)}
-                      data-testid="open-qr-scanner"
-                      className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#E9E6E1] bg-white px-3 text-xs font-medium text-[#161413] transition-colors hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#1F1F26] dark:text-[#F5F5F7] dark:hover:bg-[#282832]"
-                    >
-                      <ScanLine className="h-3.5 w-3.5 text-[#B83B52] dark:text-[#F4607E]" />
-                      <span>Scan QR</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-col gap-2.5 sm:flex-row">
-                    <input
-                      ref={codeInputRef}
-                      id="pairing-code-input"
-                      type="text"
-                      maxLength={256}
-                      value={inputCode}
-                      onChange={(e) => {
-                        setInputCode(e.target.value);
-                        if (error) setError(null);
-                      }}
-                      placeholder="XXXX-XXXX or paste link"
-                      className="min-h-[46px] flex-1 rounded-xl border border-[#E9E6E1] bg-white px-4 font-mono text-sm uppercase tracking-wider text-[#161413] outline-none transition-colors focus:border-[#B83B52] dark:border-white/[0.1] dark:bg-[#0D0D11] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={busy}
-                      className="min-h-[46px] shrink-0 cursor-pointer rounded-xl bg-[#161413] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
-                    >
-                      {busy ? 'Joining...' : 'Join room'}
-                    </button>
-                  </div>
-
-                  {showJoinPassword ? (
-                    <div className="pt-1">
-                      <label
-                        htmlFor="join-room-password"
-                        className="mb-1 flex items-center gap-1.5 text-xs font-medium text-[#B83B52] dark:text-[#F4607E]"
-                      >
-                        <Lock className="h-3.5 w-3.5" />
-                        <span>Room password required</span>
-                      </label>
-                      <input
-                        ref={joinPwdInputRef}
-                        id="join-room-password"
-                        type="password"
-                        value={joinPassword}
-                        onChange={(e) => {
-                          setJoinPassword(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder="Enter room password"
-                        className="min-h-[44px] w-full rounded-xl border border-[#B83B52]/50 bg-white px-3.5 text-sm text-[#161413] outline-none dark:border-[#F4607E]/50 dark:bg-[#0D0D11] dark:text-[#F5F5F7]"
-                      />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setShowJoinPassword(true)}
-                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
-                    >
-                      <Lock className="h-3 w-3" />
-                      <span>Room has a password?</span>
-                    </button>
-                  )}
-                </form>
-
-                <div className="relative flex items-center py-0.5">
-                  <div className="flex-grow border-t border-[#E9E6E1] dark:border-white/[0.08]" />
-                  <span className="mx-3 shrink-0 text-xs text-[#66615C] dark:text-[#9898A2]">
-                    or start a new private room
-                  </span>
-                  <div className="flex-grow border-t border-[#E9E6E1] dark:border-white/[0.08]" />
-                </div>
-
-                <div className="space-y-3">
-                  <div>
-                    <label
-                      htmlFor="create-room-password"
-                      className="mb-1 flex items-center justify-between text-xs font-medium text-[#66615C] dark:text-[#9898A2]"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <Lock className="h-3 w-3" />
-                        <span>Room password (optional)</span>
-                      </span>
-                      <span className="font-normal">4+ chars</span>
-                    </label>
-                    <input
-                      id="create-room-password"
-                      type="password"
-                      value={createPassword}
-                      onChange={(e) => {
-                        setCreatePassword(e.target.value);
-                        if (error) setError(null);
-                      }}
-                      placeholder="Leave blank for open invite"
-                      className="min-h-[44px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3.5 text-sm text-[#161413] outline-none transition-colors focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
-                    />
-                  </div>
 
                   <button
-                    type="button"
+                    type="submit"
                     disabled={busy}
-                    onClick={handleCreateConnection}
-                    className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#E9E6E1] bg-white px-4 text-sm font-semibold text-[#161413] transition-colors hover:bg-[#F3F0EC] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#22222A]"
+                    data-testid="step-name-continue"
+                    className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#161413] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
                   >
-                    <QrCode className="h-4 w-4 text-[#B83B52] dark:text-[#F4607E]" />
-                    <span>{busy ? 'Please wait...' : 'Create connection & QR'}</span>
+                    <span>Continue</span>
+                    <ArrowRight className="h-4 w-4" />
                   </button>
-                </div>
-              </div>
-            )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7]/50 px-4 py-3 text-xs dark:border-white/[0.08] dark:bg-[#141418]">
+                    <span className="text-[#66615C] dark:text-[#9898A2]">
+                      {isCreateFlow
+                        ? 'Already got an invite or passkey?'
+                        : 'Want to start a brand-new room?'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateRoute(isCreateFlow ? '/join' : '/create')}
+                      className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#B83B52] hover:underline dark:text-[#F4607E]"
+                    >
+                      <span>{isCreateFlow ? 'Go to Join page' : 'Go to Create page'}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </motion.form>
+              ) : isCreateFlow ? (
+                /* STEP 2A: CREATE PAGE WITH PASSKEY OPTION BELOW (NO PASSWORD) */
+                <motion.form
+                  key="step-create-connect"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  onSubmit={handleCreateConnection}
+                  data-testid="pairing-panel-create"
+                  className="mt-4 space-y-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                        Create your room
+                      </h1>
+                      <p className="mt-1.5 text-sm text-[#66615C] dark:text-[#9898A2]">
+                        Creates an invite code, QR, and direct link for <span className="font-medium text-[#161413] dark:text-[#F5F5F7]">{resolvedDisplayName}</span>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFormStep('name')}
+                      className="cursor-pointer rounded-lg border border-[#E9E6E1] bg-[#FAF9F7] px-2.5 py-1 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
+                    >
+                      Edit name
+                    </button>
+                  </div>
+
+                  {/* Primary Create Action */}
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    data-testid="create-room-submit"
+                    className="flex min-h-[52px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#161413] px-5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+                  >
+                    <QrCode className="h-4 w-4" />
+                    <span>{busy ? 'Creating Room...' : 'Create Room & Get Invite'}</span>
+                  </button>
+
+                  {/* Passkey Option Cleanly Underneath */}
+                  <div className="rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7]/70 p-4 dark:border-white/[0.08] dark:bg-[#16161B]">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <Fingerprint className="h-4 w-4 text-[#B83B52] dark:text-[#F4607E]" />
+                        <div>
+                          <p className="text-xs font-semibold text-[#161413] dark:text-[#F5F5F7]">
+                            Optional room passkey
+                          </p>
+                          <p className="text-[11px] text-[#66615C] dark:text-[#9898A2]">
+                            Let your partner join by typing a secret phrase
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="toggle-passkey-option"
+                        onClick={() => {
+                          triggerHaptic(6);
+                          setShowPasskeyOption((v) => !v);
+                        }}
+                        className="cursor-pointer rounded-lg border border-[#E9E6E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#1F1F26] dark:text-[#F5F5F7]"
+                      >
+                        {showPasskeyOption ? 'Hide' : 'Add passkey'}
+                      </button>
+                    </div>
+
+                    {showPasskeyOption && (
+                      <div className="mt-3.5 space-y-2 border-t border-[#E9E6E1] pt-3.5 dark:border-white/[0.08]">
+                        <div className="flex items-center justify-between">
+                          <label
+                            htmlFor="create-room-passkey"
+                            className="text-xs font-medium text-[#66615C] dark:text-[#9898A2]"
+                          >
+                            Passkey phrase (6+ characters)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic(6);
+                              setCreatePasskey(generateReadablePasskey());
+                              if (error) setError(null);
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-[#B83B52] hover:underline dark:text-[#F4607E]"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            <span>Generate phrase</span>
+                          </button>
+                        </div>
+                        <input
+                          id="create-room-passkey"
+                          type="text"
+                          maxLength={64}
+                          value={createPasskey}
+                          onChange={(e) => {
+                            setCreatePasskey(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          placeholder="e.g. Velvet-Moon-248"
+                          className="min-h-[46px] w-full rounded-xl border border-[#E9E6E1] bg-white px-3.5 font-mono text-sm text-[#161413] outline-none transition-colors focus:border-[#B83B52] dark:border-white/[0.1] dark:bg-[#0D0D11] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </motion.form>
+              ) : (
+                /* STEP 2B: JOIN PAGE (/join OR /join/passkey) */
+                <motion.div
+                  key="step-join-connect"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  className="mt-4 space-y-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
+                        {joinMode === 'passkey' ? 'Join with passkey' : 'Join with code or QR'}
+                      </h1>
+                      <p className="mt-1.5 text-sm text-[#66615C] dark:text-[#9898A2]">
+                        Connecting as <span className="font-medium text-[#161413] dark:text-[#F5F5F7]">{resolvedDisplayName}</span>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFormStep('name')}
+                      className="cursor-pointer rounded-lg border border-[#E9E6E1] bg-[#FAF9F7] px-2.5 py-1 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
+                    >
+                      Edit name
+                    </button>
+                  </div>
+
+                  {/* Clean 2-Route Switcher (/join vs /join/passkey) */}
+                  <nav
+                    aria-label="Join methods"
+                    className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7] p-1.5 dark:border-white/[0.08] dark:bg-[#0D0D11]"
+                  >
+                    {joinRouteTabs.map((tab) => {
+                      const Icon = tab.icon;
+                      const active = joinMode === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          aria-current={active ? 'page' : undefined}
+                          data-testid={`pairing-mode-${tab.id}`}
+                          onClick={() => {
+                            triggerHaptic(6);
+                            onNavigateRoute(tab.path);
+                          }}
+                          className={`relative flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                            active
+                              ? 'text-[#161413] dark:text-[#09090B]'
+                              : 'text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="join-route-pill"
+                              transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                              className="absolute inset-0 rounded-xl bg-white shadow-xs dark:bg-[#F5F5F7]"
+                            />
+                          )}
+                          <span className="relative z-10 inline-flex items-center gap-1.5">
+                            <Icon className="h-3.5 w-3.5" />
+                            <span>{tab.label}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  {joinMode === 'join-code' ? (
+                    <form
+                      onSubmit={handleJoinWithCode}
+                      data-testid="pairing-panel-join-code"
+                      className="space-y-4 rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7]/70 p-5 dark:border-white/[0.08] dark:bg-[#16161B]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="pairing-code-input"
+                          className="text-sm font-semibold text-[#161413] dark:text-[#F5F5F7]"
+                        >
+                          Enter code or invite link
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setScannerOpen(true)}
+                          data-testid="open-qr-scanner"
+                          className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#E9E6E1] bg-white px-3 text-xs font-medium text-[#161413] transition-colors hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#1F1F26] dark:text-[#F5F5F7] dark:hover:bg-[#282832]"
+                        >
+                          <ScanLine className="h-3.5 w-3.5 text-[#B83B52] dark:text-[#F4607E]" />
+                          <span>Scan QR</span>
+                        </button>
+                      </div>
+
+                      <input
+                        ref={codeInputRef}
+                        id="pairing-code-input"
+                        type="text"
+                        maxLength={256}
+                        value={inputCode}
+                        onChange={(e) => {
+                          setInputCode(e.target.value);
+                          if (error) setError(null);
+                        }}
+                        placeholder="XXXX-XXXX or link"
+                        className="min-h-[48px] w-full rounded-xl border border-[#E9E6E1] bg-white px-4 font-mono text-base uppercase tracking-wider text-[#161413] outline-none transition-colors focus:border-[#B83B52] dark:border-white/[0.1] dark:bg-[#0D0D11] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
+                      />
+
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        data-testid="join-code-submit"
+                        className="min-h-[48px] w-full cursor-pointer rounded-xl bg-[#161413] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+                      >
+                        {busy ? 'Sending request...' : 'Send Join Request'}
+                      </button>
+                    </form>
+                  ) : (
+                    <form
+                      onSubmit={handleJoinWithPasskey}
+                      data-testid="pairing-panel-passkey"
+                      className="space-y-4 rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7]/70 p-5 dark:border-white/[0.08] dark:bg-[#16161B]"
+                    >
+                      <div>
+                        <label
+                          htmlFor="passkey-phrase-input"
+                          className="mb-1.5 block text-sm font-semibold text-[#161413] dark:text-[#F5F5F7]"
+                        >
+                          Enter room passkey phrase
+                        </label>
+                        <div className="relative">
+                          <input
+                            ref={passkeyInputRef}
+                            id="passkey-phrase-input"
+                            type={showPasskey ? 'text' : 'password'}
+                            maxLength={128}
+                            value={inputPasskey}
+                            onChange={(e) => {
+                              setInputPasskey(e.target.value);
+                              if (error) setError(null);
+                            }}
+                            placeholder="e.g. Velvet-Moon-248"
+                            className="min-h-[48px] w-full rounded-xl border border-[#E9E6E1] bg-white pl-3.5 pr-11 font-mono text-sm text-[#161413] outline-none transition-colors focus:border-[#B83B52] dark:border-white/[0.1] dark:bg-[#0D0D11] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPasskey((s) => !s)}
+                            aria-label={showPasskey ? 'Hide passkey' : 'Show passkey'}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
+                          >
+                            {showPasskey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        data-testid="join-passkey-submit"
+                        className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#161413] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+                      >
+                        <Fingerprint className="h-4 w-4" />
+                        <span>{busy ? 'Sending request...' : 'Request to Join with Passkey'}</span>
+                      </button>
+                    </form>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div className="mt-6 flex items-start gap-2.5 border-t border-[#E9E6E1] pt-5 text-xs text-[#66615C] dark:border-white/[0.08] dark:text-[#9898A2]">
               <Shield className="mt-0.5 h-4 w-4 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />
               <span>
-                No public directory or user search exists. Only two paired devices can access this room.
+                Only two paired devices can access this room. No public search or third-party access exists.
               </span>
             </div>
           </section>

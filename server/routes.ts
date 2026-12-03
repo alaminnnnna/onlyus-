@@ -19,8 +19,10 @@ import {
   generateSecureId,
   generateSessionToken,
   hashPairingCode,
+  hashPasskeyLookup,
   hashPassword,
   hashToken,
+  normalizeRoomPasskey,
   RateLimiter,
   verifyPassword,
 } from './security';
@@ -73,7 +75,6 @@ function setSessionCookie(req: Request, res: Response, token: string, expiresAt:
   const isHttps =
     req.secure ||
     req.headers['x-forwarded-proto'] === 'https' ||
-    process.env.NODE_ENV === 'production' ||
     Boolean(process.env.VERCEL);
 
   const parts = [
@@ -220,6 +221,7 @@ async function buildUserSnapshot(userId: string) {
       hasActiveCode: Boolean(activeCode),
       codeExpiresAt: activeCode?.expires_at || null,
       hasPassword: Boolean(room.room_password_hash),
+      hasPasskey: Boolean(room.room_passkey_hash),
       partner: partner
         ? {
             id: partner.user_id,
@@ -545,6 +547,7 @@ export function createApiRouter(): express.Router {
       const createBody = z
         .object({
           roomPassword: z.string().max(128).optional(),
+          roomPasskey: z.string().max(128).optional(),
         })
         .safeParse(req.body ?? {});
 
@@ -560,6 +563,12 @@ export function createApiRouter(): express.Router {
       }
       const passwordHash = rawPwd ? await hashPassword(rawPwd) : null;
 
+      const rawPasskey = createBody.data.roomPasskey?.trim() || '';
+      if (rawPasskey && normalizeRoomPasskey(rawPasskey).length < 6) {
+        res.status(400).json({ error: 'Room passkey must be at least 6 characters.' });
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       if (existingRoom && existingRoom.status === 'pending') {
         await execute(`UPDATE couple_rooms SET status = 'unpaired', updated_at = ? WHERE id = ?`, [
@@ -573,9 +582,35 @@ export function createApiRouter(): express.Router {
       const codeHash = hashPairingCode(code);
       const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
+      let passkeyLookup: string | null = null;
+      let passkeyHash: string | null = null;
+      if (rawPasskey) {
+        const normalizedPasskey = normalizeRoomPasskey(rawPasskey);
+        passkeyLookup = hashPasskeyLookup(normalizedPasskey);
+        const collision = await queryOne<{ id: string }>(
+          `SELECT id FROM couple_rooms WHERE room_passkey_lookup = ? AND status = 'pending' LIMIT 1`,
+          [passkeyLookup],
+        );
+        if (collision) {
+          res.status(409).json({ error: 'That room passkey is currently in use. Choose a slightly different phrase.' });
+          return;
+        }
+        passkeyHash = await hashPassword(normalizedPasskey);
+      }
+
       await execute(
-        `INSERT INTO couple_rooms (id, created_by, status, room_password_hash, created_at, updated_at) VALUES (?, ?, 'pending', ?, ?, ?)`,
-        [roomId, userId, passwordHash, nowIso, nowIso],
+        `INSERT INTO couple_rooms (id, created_by, status, room_password_hash, room_passkey_lookup, room_passkey_hash, passkey_expires_at, created_at, updated_at)
+         VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
+        [
+          roomId,
+          userId,
+          passwordHash,
+          passkeyLookup,
+          passkeyHash,
+          passkeyHash ? expiresAt : null,
+          nowIso,
+          nowIso,
+        ],
       );
 
       await execute(
@@ -754,6 +789,146 @@ export function createApiRouter(): express.Router {
     }),
   );
 
+  // Pairing: Join with shared Room Passkey
+  router.post(
+    '/pairing/join-passkey',
+    express.json({ limit: '16kb' }),
+    requireAuth,
+    wrap(async (req, res) => {
+      const userId = req.authUser!.id;
+      const rate = pairingLimiter.check(`pair:${userId}:${getClientIp(req)}`);
+      if (!rate.allowed) {
+        res.status(429).json({ error: `Too many passkey attempts. Wait ${rate.retryAfterSec}s.` });
+        return;
+      }
+
+      const parsed = z
+        .object({
+          passkey: z.string().trim().min(6).max(128),
+          roomPassword: z.string().max(128).optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Passkey must be at least 6 characters.' });
+        return;
+      }
+
+      const existingRoom = await getActiveRoomForUser(userId);
+      if (existingRoom && existingRoom.status === 'active') {
+        res.status(400).json({ error: 'You are already paired with a partner.' });
+        return;
+      }
+
+      const normalizedPasskey = normalizeRoomPasskey(parsed.data.passkey);
+      const lookupHash = hashPasskeyLookup(normalizedPasskey);
+      const roomRow = await queryOne<{
+        id: string;
+        created_by: string;
+        status: string;
+        room_password_hash: string | null;
+        room_passkey_hash: string | null;
+        passkey_expires_at: string | null;
+      }>(
+        `SELECT id, created_by, status, room_password_hash, room_passkey_hash, passkey_expires_at
+         FROM couple_rooms
+         WHERE room_passkey_lookup = ? AND status = 'pending'
+         LIMIT 1`,
+        [lookupHash],
+      );
+
+      if (!roomRow || !roomRow.room_passkey_hash) {
+        res.status(404).json({ error: 'Room passkey not found or expired.' });
+        return;
+      }
+
+      const validPasskey = await verifyPassword(normalizedPasskey, roomRow.room_passkey_hash);
+      if (!validPasskey) {
+        res.status(404).json({ error: 'Room passkey not found or expired.' });
+        return;
+      }
+
+      if (roomRow.passkey_expires_at && Date.parse(roomRow.passkey_expires_at) <= Date.now()) {
+        res.status(410).json({ error: 'This room passkey has expired. Ask your partner to create a new invite.' });
+        return;
+      }
+
+      if (roomRow.created_by === userId) {
+        res.status(400).json({
+          error:
+            'This room was created on this browser. Open OnlyUs on your partner’s device (or an incognito window) to join.',
+        });
+        return;
+      }
+
+      if (roomRow.room_password_hash) {
+        const candidatePwd = parsed.data.roomPassword?.trim() || '';
+        if (!candidatePwd) {
+          res.status(401).json({
+            error: 'This room also requires its room password.',
+            requiresPassword: true,
+          });
+          return;
+        }
+        const matches = await verifyPassword(candidatePwd, roomRow.room_password_hash);
+        if (!matches) {
+          res.status(401).json({
+            error: 'Incorrect room password.',
+            requiresPassword: true,
+          });
+          return;
+        }
+      }
+
+      const members = await getRoomMembers(roomRow.id);
+      if (members.length >= 2 && !members.some((m) => m.user_id === userId)) {
+        res.status(409).json({ error: 'This private connection already has two members.' });
+        return;
+      }
+
+      const blocked = await queryOne(
+        `SELECT id FROM blocks_reports
+         WHERE action = 'block' AND ((reporter_id = ? AND reported_user_id = ?) OR (reporter_id = ? AND reported_user_id = ?))`,
+        [userId, roomRow.created_by, roomRow.created_by, userId],
+      );
+      if (blocked) {
+        res.status(403).json({ error: 'Unable to pair with this user.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      if (existingRoom && existingRoom.id !== roomRow.id) {
+        await execute(`UPDATE couple_rooms SET status = 'unpaired', updated_at = ? WHERE id = ?`, [
+          nowIso,
+          existingRoom.id,
+        ]);
+      }
+
+      if (!members.some((m) => m.user_id === userId)) {
+        await execute(
+          `INSERT INTO room_members (id, room_id, user_id, role, approved, confirmed, joined_at)
+           VALUES (?, ?, ?, 'partner', 0, 0, ?)`,
+          [generateSecureId(), roomRow.id, userId, nowIso],
+        );
+      }
+
+      await execute(
+        `UPDATE couple_rooms SET room_passkey_lookup = NULL, updated_at = ? WHERE id = ?`,
+        [nowIso, roomRow.id],
+      );
+      await execute(`UPDATE pairing_codes SET used_at = ? WHERE room_id = ? AND used_at IS NULL`, [
+        nowIso,
+        roomRow.id,
+      ]);
+
+      emitToUser(roomRow.created_by, 'pairing:requested', {
+        roomId: roomRow.id,
+        partnerName: req.authUser!.displayName,
+      });
+
+      res.json(await buildUserSnapshot(userId));
+    }),
+  );
+
   // Pairing: Approve
   router.post(
     '/pairing/approve',
@@ -787,16 +962,18 @@ export function createApiRouter(): express.Router {
         return;
       }
 
+      const nowIso = new Date().toISOString();
+
       await execute(
         `UPDATE room_members
-         SET wrapped_room_key = ?, key_sender_public_jwk = ?
+         SET approved = 1, confirmed = 1, wrapped_room_key = ?, key_sender_public_jwk = ?
          WHERE room_id = ? AND user_id = ?`,
         [parsed.data.wrappedRoomKeyForSelf, parsed.data.keySenderPublicJwk, room.id, userId],
       );
 
       await execute(
         `UPDATE room_members
-         SET approved = 1, wrapped_room_key = ?, key_sender_public_jwk = ?
+         SET approved = 1, confirmed = 1, wrapped_room_key = ?, key_sender_public_jwk = ?
          WHERE room_id = ? AND user_id = ?`,
         [
           parsed.data.wrappedRoomKeyForPartner,
@@ -806,15 +983,24 @@ export function createApiRouter(): express.Router {
         ],
       );
 
-      await execute(`UPDATE couple_rooms SET updated_at = ? WHERE id = ?`, [
-        new Date().toISOString(),
+      await execute(`UPDATE couple_rooms SET status = 'active', updated_at = ? WHERE id = ?`, [
+        nowIso,
         room.id,
       ]);
+
+      for (const m of members) {
+        await execute(
+          `INSERT INTO notifications (id, user_id, notification_type, message, created_at)
+           VALUES (?, ?, 'partner_connected', ?, ?)`,
+          [generateSecureId(), m.user_id, 'Your private connection is now active.', nowIso],
+        );
+      }
 
       emitToUser(partner.user_id, 'pairing:approved', {
         roomId: room.id,
         creatorName: req.authUser!.displayName,
       });
+      await emitToRoom(room.id, 'pairing:confirmed', { roomId: room.id });
 
       res.json(await buildUserSnapshot(userId));
     }),

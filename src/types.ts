@@ -24,6 +24,7 @@ export interface RoomInfo {
   hasActiveCode: boolean;
   codeExpiresAt: string | null;
   hasPassword?: boolean;
+  hasPasskey?: boolean;
   partner: PartnerInfo | null;
 }
 

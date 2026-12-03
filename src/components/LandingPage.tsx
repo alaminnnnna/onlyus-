@@ -22,8 +22,7 @@ import type { AppTab } from '../types';
 import { FloatingTabBar } from './FloatingTabBar';
 
 interface LandingPageProps {
-  onGetStarted: () => void;
-  onEnterCode: () => void;
+  onNavigateRoute: (path: string) => void;
 }
 
 const PREVIEW_MEMORIES = [
@@ -121,7 +120,7 @@ const MagneticPrimaryButton: React.FC<{
   );
 };
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterCode }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRoute }) => {
   const reducedMotion = Boolean(useReducedMotion());
   const stageRef = useRef<HTMLDivElement | null>(null);
 
@@ -183,10 +182,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterC
             </a>
             <button
               type="button"
-              onClick={onEnterCode}
+              data-testid="landing-nav-join"
+              onClick={() => onNavigateRoute('/join')}
               className="shrink-0 cursor-pointer whitespace-nowrap py-1 transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7]"
             >
-              Enter code
+              Join room
             </button>
           </nav>
 
@@ -196,11 +196,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterC
               data-testid="landing-header-cta"
               onClick={() => {
                 triggerHaptic(10);
-                onGetStarted();
+                onNavigateRoute('/create');
               }}
               className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center whitespace-nowrap rounded-xl bg-[#161413] px-4 py-2 text-xs font-semibold text-white transition-transform active:scale-95 hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white sm:text-sm"
             >
-              Connect now
+              Create room
             </button>
           </div>
         </div>
@@ -231,20 +231,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterC
                 </p>
 
                 <div className="mt-8 flex flex-wrap items-center gap-4">
-                  <MagneticPrimaryButton onClick={onGetStarted} testId="landing-hero-cta">
-                    <span>Pair with your partner</span>
+                  <MagneticPrimaryButton onClick={() => onNavigateRoute('/create')} testId="landing-hero-cta">
+                    <span>Create a room</span>
                     <ArrowRight className="h-4 w-4" />
                   </MagneticPrimaryButton>
 
                   <button
                     type="button"
+                    data-testid="landing-hero-join"
                     onClick={() => {
                       triggerHaptic(8);
-                      onEnterCode();
+                      onNavigateRoute('/join');
                     }}
                     className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center whitespace-nowrap rounded-xl border border-[#E9E6E1] bg-white px-5 py-2.5 text-sm font-medium text-[#161413] transition-colors hover:bg-[#F3F0EC] dark:border-white/[0.08] dark:bg-[#121216] dark:text-[#F5F5F7] dark:hover:bg-[#1E1D22]"
                   >
-                    Have an invite code?
+                    Join with code / QR
+                  </button>
+                </div>
+
+                <div className="mt-3.5 flex flex-wrap items-center gap-3 text-xs text-[#66615C] dark:text-[#9898A2]">
+                  <span>Have a secret passkey?</span>
+                  <button
+                    type="button"
+                    data-testid="landing-quick-passkey"
+                    onClick={() => onNavigateRoute('/join/passkey')}
+                    className="cursor-pointer font-semibold text-[#B83B52] hover:underline dark:text-[#F4607E]"
+                  >
+                    Join with Passkey →
                   </button>
                 </div>
               </div>
@@ -533,30 +546,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterC
 
                 {/* Live Synchronized Mini Room Screen */}
                 <div className="mt-6 min-h-[156px] overflow-hidden rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7] p-5 dark:border-white/[0.08] dark:bg-[#0D0D10]">
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={demoTab}
-                      initial={reducedMotion ? false : { opacity: 0, y: 8, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={reducedMotion ? undefined : { opacity: 0, y: -6, scale: 0.98 }}
-                      transition={{ type: 'spring', stiffness: 460, damping: 30 }}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-medium text-[#B83B52] dark:text-[#F4607E]">
-                          {activeDemo.kicker}
-                        </span>
-                        <span className="font-mono text-[#66615C] dark:text-[#9898A2]">
-                          {activeDemo.metric}
-                        </span>
-                      </div>
-                      <h3 className="mt-2 font-display text-xl font-semibold text-[#161413] dark:text-[#F5F5F7]">
-                        {activeDemo.title}
-                      </h3>
-                      <p className="mt-1.5 text-sm leading-relaxed text-[#66615C] dark:text-[#9898A2]">
-                        {activeDemo.summary}
-                      </p>
-                    </motion.div>
-                  </AnimatePresence>
+                  <motion.div
+                    key={demoTab}
+                    initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-[#B83B52] dark:text-[#F4607E]">
+                        {activeDemo.kicker}
+                      </span>
+                      <span className="font-mono text-[#66615C] dark:text-[#9898A2]">
+                        {activeDemo.metric}
+                      </span>
+                    </div>
+                    <h3 className="mt-2 font-display text-xl font-semibold text-[#161413] dark:text-[#F5F5F7]">
+                      {activeDemo.title}
+                    </h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#66615C] dark:text-[#9898A2]">
+                      {activeDemo.summary}
+                    </p>
+                  </motion.div>
                 </div>
               </div>
 
@@ -565,7 +575,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterC
                   activeTab={demoTab}
                   unreadInboxCount={2}
                   onSelectTab={setDemoTab}
-                  onStartSend={onGetStarted}
+                  onStartSend={() => onNavigateRoute('/create')}
                   embedded
                   layoutIdPrefix="landing-demo-dock"
                   ariaLabel="Interactive floating tab bar preview"
@@ -633,10 +643,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterC
                 </div>
 
                 <div className="mt-8 flex flex-wrap items-center gap-4">
-                  <MagneticPrimaryButton onClick={onGetStarted} testId="landing-bottom-cta">
+                  <MagneticPrimaryButton onClick={() => onNavigateRoute('/create')} testId="landing-bottom-cta">
                     <span>Start your private room</span>
                     <ArrowRight className="h-4 w-4" />
                   </MagneticPrimaryButton>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateRoute('/join')}
+                    className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center whitespace-nowrap rounded-xl border border-[#E9E6E1] bg-white px-5 py-2.5 text-sm font-medium text-[#161413] transition-colors hover:bg-[#F3F0EC] dark:border-white/[0.08] dark:bg-[#121216] dark:text-[#F5F5F7] dark:hover:bg-[#1E1D22]"
+                  >
+                    Join partner’s room
+                  </button>
                 </div>
               </div>
             </div>
@@ -661,15 +678,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onGetStarted, onEnterC
             <a href="#experience" className="hover:text-[#161413] dark:hover:text-[#FAF9F7]">
               Experience
             </a>
-            <a href="#privacy" className="hover:text-[#161413] dark:hover:text-[#FAF9F7]">
-              Privacy
-            </a>
             <button
               type="button"
-              onClick={onGetStarted}
+              onClick={() => onNavigateRoute('/join')}
+              className="cursor-pointer hover:text-[#161413] dark:hover:text-[#FAF9F7]"
+            >
+              Join room
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateRoute('/create')}
               className="cursor-pointer font-medium text-[#161413] hover:underline dark:text-[#F5F5F7]"
             >
-              Connect now
+              Create room
             </button>
           </div>
         </div>

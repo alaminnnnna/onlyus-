@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Moon, ShieldAlert, Sun, Unlink } from 'lucide-react';
+import { Bell, Lock, Moon, ShieldAlert, Sun, Unlink } from 'lucide-react';
 import { api } from '../lib/api';
+import {
+  type BrowserNotificationPermission,
+  sendBrowserNotification,
+} from '../lib/notifications';
 import { formatRelativeTime } from '../lib/validation';
 import type { DeviceRecord, UserSnapshot } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -10,6 +14,8 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface SettingsViewProps {
   snapshot: UserSnapshot;
   darkMode: boolean;
+  notificationPermission: BrowserNotificationPermission;
+  onRequestNotifications: () => Promise<void>;
   onToggleDarkMode: () => void;
   onProfileUpdated: (snapshot: UserSnapshot) => void;
   onLockRoom?: () => void;
@@ -20,6 +26,8 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   snapshot,
   darkMode,
+  notificationPermission,
+  onRequestNotifications,
   onToggleDarkMode,
   onProfileUpdated,
   onLockRoom,
@@ -245,6 +253,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
           </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 p-5">
+          <div>
+            <p className="text-sm font-medium">Browser alerts</p>
+            <p className="text-xs text-[#66615C] dark:text-[#9898A2]">
+              {notificationPermission === 'granted'
+                ? 'Enabled — alerts notify you when new snaps or messages arrive.'
+                : notificationPermission === 'denied'
+                  ? 'Blocked in browser settings — allow notifications in site settings to enable.'
+                  : notificationPermission === 'unsupported'
+                    ? 'Not supported in this browser.'
+                    : 'Not enabled yet — allow browser alerts for new snaps & messages.'}
+            </p>
+          </div>
+          {notificationPermission === 'granted' ? (
+            <button
+              type="button"
+              data-testid="settings-notifications-button"
+              onClick={() => {
+                void sendBrowserNotification({
+                  title: 'OnlyUs',
+                  body: 'Browser alerts are active for new snaps & messages.',
+                  tag: 'onlyus-test',
+                });
+              }}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#22222A]"
+            >
+              <Bell className="h-4 w-4 text-[#B83B52] dark:text-[#F4607E]" />
+              <span>Test alert</span>
+            </button>
+          ) : notificationPermission !== 'unsupported' ? (
+            <button
+              type="button"
+              data-testid="settings-notifications-button"
+              onClick={() => void onRequestNotifications()}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-[#161413] px-4 text-sm font-semibold text-white hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+            >
+              <Bell className="h-4 w-4" />
+              <span>{notificationPermission === 'denied' ? 'Blocked' : 'Allow alerts'}</span>
+            </button>
+          ) : null}
         </div>
 
         <div className="flex items-center justify-between gap-4 p-5">

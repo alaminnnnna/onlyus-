@@ -91,6 +91,7 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
   server.on('upgrade', (req, socket, head) => {
     const urlPath = (req.url || '').split('?')[0];
     if (urlPath !== '/ws') {
+      socket.destroy();
       return;
     }
 

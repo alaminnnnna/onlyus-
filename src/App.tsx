@@ -24,7 +24,14 @@ import {
   unwrapRoomKey,
 } from './lib/crypto';
 import { RealtimeClient } from './lib/realtime';
-import { extractJoinCodeFromLocation } from './lib/validation';
+import {
+  buildBrowserNotificationPayload,
+  type BrowserNotificationPermission,
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+  sendBrowserNotification,
+} from './lib/notifications';
+import { parseUnpairedRoute } from './lib/validation';
 import type {
   ActiveWorkflow,
   AppTab,
@@ -67,14 +74,13 @@ export default function App() {
 
   const [wsConnected, setWsConnected] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [unpairedStage, setUnpairedStage] = useState<'landing' | 'pairing'>(() => {
+  const [routeLocation, setRouteLocation] = useState<string>(() => {
     try {
-      return extractJoinCodeFromLocation(window.location.href) ? 'pairing' : 'landing';
+      return `${window.location.pathname}${window.location.search}`;
     } catch {
-      return 'landing';
+      return '/';
     }
   });
-  const [focusCodeOnMount, setFocusCodeOnMount] = useState(false);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('onlyus_theme') === 'dark';
@@ -83,8 +89,19 @@ export default function App() {
     }
   });
 
+  const [notificationPermission, setNotificationPermission] =
+    useState<BrowserNotificationPermission>(() => getBrowserNotificationPermission());
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('onlyus_notif_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
   const realtimeRef = useRef<RealtimeClient | null>(null);
   const lastNotifyTransferRef = useRef<Set<string>>(new Set());
+  const lastNotifyCompletedTransferRef = useRef<Set<string>>(new Set());
   const activeTabRef = useRef<AppTab>(activeTab);
   const activeWorkflowRef = useRef<ActiveWorkflow>(activeWorkflow);
   const prevRoomStatusRef = useRef<string | null>(null);
@@ -106,6 +123,36 @@ export default function App() {
     }
   }, [darkMode]);
 
+  const navigateRoute = useCallback((nextPath: string, replace = false) => {
+    const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
+    try {
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current !== normalized) {
+        if (replace) {
+          window.history.replaceState({}, '', normalized);
+        } else {
+          window.history.pushState({}, '', normalized);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }
+      setRouteLocation(normalized);
+    } catch {
+      setRouteLocation(normalized);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      try {
+        setRouteLocation(`${window.location.pathname}${window.location.search}`);
+      } catch {
+        setRouteLocation('/');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const addToast = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
     const id = crypto.randomUUID();
     setToasts([{ id, message, tone }]);
@@ -116,6 +163,27 @@ export default function App() {
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const handleRequestNotifications = useCallback(async () => {
+    const result = await requestBrowserNotificationPermission();
+    setNotificationPermission(result);
+    if (result === 'granted') {
+      addToast('Browser notifications enabled for new snaps & messages.');
+      setNotifBannerDismissed(true);
+    } else if (result === 'denied') {
+      addToast('Notifications are blocked in your browser settings.', 'error');
+      setNotifBannerDismissed(true);
+    }
+  }, [addToast]);
+
+  const handleDismissNotificationBanner = useCallback(() => {
+    setNotifBannerDismissed(true);
+    try {
+      window.sessionStorage.setItem('onlyus_notif_banner_dismissed', '1');
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
   const loadRoomData = useCallback(async () => {
@@ -203,6 +271,9 @@ export default function App() {
           setRoomUnlocked(true);
         }
         prevRoomStatusRef.current = snap.room?.status ?? null;
+        if (snap.room?.status === 'pending' && window.location.pathname === '/') {
+          navigateRoute(snap.room.role === 'creator' ? '/create' : '/join', true);
+        }
         setSnapshot(snap);
 
         const key = await getStoredPrivateKey(snap.user.id);
@@ -231,15 +302,18 @@ export default function App() {
   useEffect(() => {
     if (!snapshot?.user.id) return;
     const onFocusOrVisible = () => {
+      setNotificationPermission(getBrowserNotificationPermission());
       if (document.visibilityState === 'visible') {
         void api.getMe().then(setSnapshot).catch(() => {});
         void loadRoomData();
       }
     };
     window.addEventListener('online', onFocusOrVisible);
+    window.addEventListener('focus', onFocusOrVisible);
     document.addEventListener('visibilitychange', onFocusOrVisible);
     return () => {
       window.removeEventListener('online', onFocusOrVisible);
+      window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [snapshot?.user.id, loadRoomData]);
@@ -253,21 +327,25 @@ export default function App() {
     return () => clearInterval(id);
   }, [snapshot?.user.id, snapshot?.room?.status]);
 
-  // Remove ?code= or /join/... from URL once paired cleanly, and track pairing -> active unlock
+  // Sync URL cleanly on pending transition (to /create or /join) and normalize URL to / once active
   useEffect(() => {
     const status = snapshot?.room?.status ?? null;
-    if (prevRoomStatusRef.current === 'pending' && status === 'active') {
+    const prev = prevRoomStatusRef.current;
+    if (prev === 'pending' && status === 'active') {
       setRoomUnlocked(true);
     }
     prevRoomStatusRef.current = status;
 
-    if (status === 'pending') {
-      setUnpairedStage('pairing');
+    if (status === 'pending' && prev !== 'pending') {
+      const target = snapshot?.room?.role === 'creator' ? '/create' : '/join';
+      navigateRoute(target, true);
+    } else if (status === 'active') {
+      const parsed = parseUnpairedRoute(routeLocation);
+      if (parsed.page !== 'landing' || window.location.search.includes('code=')) {
+        navigateRoute('/', true);
+      }
     }
-    if (status === 'active' && extractJoinCodeFromLocation(window.location.href)) {
-      window.history.replaceState({}, '', '/');
-    }
-  }, [snapshot?.room?.status]);
+  }, [snapshot?.room?.status, snapshot?.room?.role, routeLocation, navigateRoute]);
 
   // Realtime WebSocket subscription
   useEffect(() => {
@@ -294,7 +372,15 @@ export default function App() {
         ) {
           void api.getMe().then((updated) => {
             setSnapshot(updated);
-            if (event === 'pairing:confirmed') {
+            if (event === 'pairing:requested') {
+              if (document.visibilityState !== 'visible' || !document.hasFocus()) {
+                const payloadNote = buildBrowserNotificationPayload({
+                  type: 'pairing',
+                  senderName: updated.room?.partner?.displayName,
+                });
+                void sendBrowserNotification(payloadNote);
+              }
+            } else if (event === 'pairing:confirmed') {
               setRoomUnlocked(true);
               addToast('Partner connected. Your private room is ready.');
             } else if (event === 'pairing:unpaired') {
@@ -345,8 +431,34 @@ export default function App() {
             if (!exists) return [tr, ...prev];
             return prev.map((item) => (item.id === tr.id ? { ...item, ...tr } : item));
           });
-          if (event === 'transfer:completed' && tr.sender_id !== currentUserId && tr.photo_count > 0) {
+          if (
+            event === 'transfer:completed' &&
+            tr.sender_id !== currentUserId &&
+            tr.photo_count > 0 &&
+            !lastNotifyCompletedTransferRef.current.has(tr.id)
+          ) {
+            lastNotifyCompletedTransferRef.current.add(tr.id);
             addToast(`Received ${tr.photo_count} new photo${tr.photo_count === 1 ? '' : 's'}.`);
+            const viewingInboxOrPhotos =
+              (activeTabRef.current === 'inbox' || activeTabRef.current === 'photos') &&
+              activeWorkflowRef.current === 'none' &&
+              document.visibilityState === 'visible' &&
+              document.hasFocus();
+            if (!viewingInboxOrPhotos) {
+              const note = buildBrowserNotificationPayload({
+                type: 'snap',
+                senderName: tr.sender_name,
+                photoCount: tr.photo_count,
+              });
+              void sendBrowserNotification({
+                ...note,
+                onClick: () => {
+                  setActiveWorkflow('none');
+                  setActiveTransferFilter(tr.id);
+                  setActiveTab('photos');
+                },
+              });
+            }
           }
           return;
         }
@@ -423,9 +535,25 @@ export default function App() {
           });
           const viewingChat =
             activeTabRef.current === 'chat' && activeWorkflowRef.current === 'none';
-          if (msg.sender_id !== currentUserId && !viewingChat) {
-            setUnreadChatCount((c) => c + 1);
-            addToast(`${msg.sender_name || 'Partner'} sent a private message.`);
+          if (msg.sender_id !== currentUserId) {
+            if (!viewingChat) {
+              setUnreadChatCount((c) => c + 1);
+              addToast(`${msg.sender_name || 'Partner'} sent a private message.`);
+            }
+            if (!viewingChat || document.visibilityState !== 'visible' || !document.hasFocus()) {
+              const note = buildBrowserNotificationPayload({
+                type: 'message',
+                senderName: msg.sender_name,
+              });
+              void sendBrowserNotification({
+                ...note,
+                onClick: () => {
+                  setActiveWorkflow('none');
+                  setActiveTab('chat');
+                  setUnreadChatCount(0);
+                },
+              });
+            }
           }
           return;
         }
@@ -580,12 +708,16 @@ export default function App() {
       const metadata = {
         originalFilename: draft.file.name,
         mimeType: prepared.uploadMime,
-        sizeBytes: prepared.uploadBlob.size,
+        fileSize: prepared.uploadBlob.size,
         width: prepared.width,
         height: prepared.height,
         sortOrder: 0,
-        iv: photoEnc.ivB64,
-        thumbIv: thumbEnc?.ivB64 ?? null,
+        caption: null,
+        encryptionMetadata: {
+          alg: 'AES-GCM-256' as const,
+          iv: photoEnc.ivB64,
+          thumbIv: thumbEnc?.ivB64 ?? null,
+        },
       };
       const packedFrame = packEncryptedPhotoFrame(
         metadata,
@@ -614,30 +746,38 @@ export default function App() {
     );
   }
 
-  // Show editorial Landing Page before pairing unless a pending invite or ?code= is active
+  // Show dedicated /, /create, /join, /join/password, or /join/passkey pages before room is active
   if (!snapshot || !snapshot.room || snapshot.room.status !== 'active') {
-    const showPairing =
-      unpairedStage === 'pairing' || snapshot?.room?.status === 'pending';
+    const parsedRoute = parseUnpairedRoute(routeLocation);
+    const hasPendingRoom = snapshot?.room?.status === 'pending';
+    const effectivePage: 'landing' | 'create' | 'join' =
+      hasPendingRoom && parsedRoute.page !== 'landing'
+        ? snapshot.room?.role === 'creator'
+          ? 'create'
+          : 'join'
+        : parsedRoute.page;
+
+    const joinMode = parsedRoute.page === 'join' ? parsedRoute.mode : 'join-code';
+    const prefillCode = parsedRoute.page === 'join' ? parsedRoute.prefillCode : '';
 
     return (
       <MotionConfig reducedMotion="user">
         <AnimatePresence mode="wait">
-          {showPairing ? (
+          {effectivePage !== 'landing' ? (
             <motion.div
-              key="pairing-screen"
+              key={effectivePage === 'create' ? 'route-create-page' : 'route-join-page'}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ type: 'spring', stiffness: 360, damping: 30 }}
             >
               <PairingView
+                routePage={effectivePage}
+                joinMode={joinMode}
+                prefillCode={prefillCode}
                 snapshot={snapshot}
                 privateKey={privateKey}
-                focusCodeOnMount={focusCodeOnMount}
-                onBackToOverview={() => {
-                  setFocusCodeOnMount(false);
-                  setUnpairedStage('landing');
-                }}
+                onNavigateRoute={navigateRoute}
                 onAuthenticated={(snap, privKey) => {
                   setSnapshot(snap);
                   setPrivateKey(privKey);
@@ -653,18 +793,7 @@ export default function App() {
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.22 }}
             >
-              <LandingPage
-                onGetStarted={() => {
-                  setFocusCodeOnMount(false);
-                  setUnpairedStage('pairing');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onEnterCode={() => {
-                  setFocusCodeOnMount(true);
-                  setUnpairedStage('pairing');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-              />
+              <LandingPage onNavigateRoute={navigateRoute} />
             </motion.div>
           )}
         </AnimatePresence>
@@ -700,6 +829,9 @@ export default function App() {
       unreadInboxCount={unreadInboxCount}
       unreadChatCount={unreadChatCount}
       toasts={toasts}
+      showNotificationPrompt={notificationPermission === 'default' && !notifBannerDismissed}
+      onEnableNotifications={() => void handleRequestNotifications()}
+      onDismissNotificationPrompt={handleDismissNotificationBanner}
       onDismissToast={dismissToast}
       onSelectTab={(tab) => {
         setActiveWorkflow('none');
@@ -818,6 +950,8 @@ export default function App() {
         <SettingsView
           snapshot={snapshot}
           darkMode={darkMode}
+          notificationPermission={notificationPermission}
+          onRequestNotifications={handleRequestNotifications}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onProfileUpdated={setSnapshot}
           onLockRoom={() => {

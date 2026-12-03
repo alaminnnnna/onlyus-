@@ -8,9 +8,18 @@
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   }
 
-  html {
+  html, body {
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+    touch-action: manipulation;
+  }
+
+  @media (max-width: 767px) {
+    input, textarea, select {
+      font-size: 16px !important;
+    }
   }
 
   @media (prefers-reduced-motion: no-preference) {

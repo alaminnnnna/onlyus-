@@ -6,6 +6,8 @@ import {
   verifyPassword,
   generatePairingCode,
   hashPairingCode,
+  normalizeRoomPasskey,
+  hashPasskeyLookup,
   isPathInsideRoot,
   RateLimiter,
 } from './security';
@@ -16,12 +18,18 @@ test('scrypt password hashing verifies matching password and rejects wrong passw
   assert.equal(await verifyPassword('wrong-pass', hash), false);
 });
 
-test('pairing codes are 8-char random strings and normalize before hashing', () => {
+test('pairing codes and room passkeys normalize consistently before hashing', () => {
   const c1 = generatePairingCode();
   const c2 = generatePairingCode();
   assert.equal(c1.length, 8);
   assert.notEqual(c1, c2);
   assert.equal(hashPairingCode(c1), hashPairingCode(`${c1.slice(0, 4)}-${c1.slice(4)}`.toLowerCase()));
+
+  assert.equal(normalizeRoomPasskey('  Velvet   Moon-24 '), 'velvet moon-24');
+  assert.equal(
+    hashPasskeyLookup('Velvet Moon-24'),
+    hashPasskeyLookup('  velvet   moon-24  '),
+  );
 });
 
 test('isPathInsideRoot prevents path traversal escapes', () => {

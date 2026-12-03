@@ -55,11 +55,21 @@ export function hashPairingCode(code: string): string {
   if (urlMatch?.[1]) {
     cleaned = decodeURIComponent(urlMatch[1]);
   } else if (joinPathMatch?.[1]) {
-    cleaned = decodeURIComponent(joinPathMatch[1]);
+    const segment = decodeURIComponent(joinPathMatch[1]);
+    cleaned = segment === 'password' || segment === 'passkey' ? '' : segment;
   }
   cleaned = cleaned.replace(/^onlyus-pair:/i, '');
   const normalized = cleaned.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   return crypto.createHash('sha256').update(`onlyus-pair:${normalized}`).digest('hex');
+}
+
+export function normalizeRoomPasskey(passkey: string): string {
+  return passkey.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function hashPasskeyLookup(passkey: string): string {
+  const normalized = normalizeRoomPasskey(passkey);
+  return crypto.createHash('sha256').update(`onlyus-passkey:${normalized}`).digest('hex');
 }
 
 export function generateSixDigitCode(): string {
