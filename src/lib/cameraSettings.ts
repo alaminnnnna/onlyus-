@@ -1,7 +1,13 @@
+export type CameraAspectRatio = 'full' | '4:3' | '16:9' | '1:1';
+export type CameraTimerSeconds = 0 | 3 | 10;
+
 export interface CameraPreferences {
   hqEnhance: boolean;
   instantLiveSend: boolean;
   livePhotoMotion: boolean;
+  aspectRatio: CameraAspectRatio;
+  showGrid: boolean;
+  timerSeconds: CameraTimerSeconds;
 }
 
 export const CAMERA_PREFS_STORAGE_KEY = 'onlyus_camera_prefs';
@@ -10,7 +16,20 @@ export const DEFAULT_CAMERA_PREFERENCES: CameraPreferences = {
   hqEnhance: true,
   instantLiveSend: true,
   livePhotoMotion: true,
+  aspectRatio: 'full',
+  showGrid: false,
+  timerSeconds: 0,
 };
+
+function normalizeAspectRatio(value: unknown): CameraAspectRatio {
+  if (value === '4:3' || value === '16:9' || value === '1:1' || value === 'full') return value;
+  return DEFAULT_CAMERA_PREFERENCES.aspectRatio;
+}
+
+function normalizeTimerSeconds(value: unknown): CameraTimerSeconds {
+  if (value === 3 || value === 10 || value === 0) return value;
+  return DEFAULT_CAMERA_PREFERENCES.timerSeconds;
+}
 
 export function resolveCameraPreferences(rawJson?: string | null): CameraPreferences {
   if (!rawJson) return { ...DEFAULT_CAMERA_PREFERENCES };
@@ -29,6 +48,12 @@ export function resolveCameraPreferences(rawJson?: string | null): CameraPrefere
         typeof parsed.livePhotoMotion === 'boolean'
           ? parsed.livePhotoMotion
           : DEFAULT_CAMERA_PREFERENCES.livePhotoMotion,
+      aspectRatio: normalizeAspectRatio(parsed.aspectRatio),
+      showGrid:
+        typeof parsed.showGrid === 'boolean'
+          ? parsed.showGrid
+          : DEFAULT_CAMERA_PREFERENCES.showGrid,
+      timerSeconds: normalizeTimerSeconds(parsed.timerSeconds),
     };
   } catch {
     return { ...DEFAULT_CAMERA_PREFERENCES };

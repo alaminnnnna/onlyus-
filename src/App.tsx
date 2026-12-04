@@ -1031,12 +1031,7 @@ export default function App() {
       ) : activeWorkflow === 'camera' ? (
         <CameraCaptureView
           cameraPrefs={cameraPrefs}
-          onToggleLivePhoto={() =>
-            handleUpdateCameraPrefs({
-              ...cameraPrefs,
-              livePhotoMotion: !cameraPrefs.livePhotoMotion,
-            })
-          }
+          onUpdateCameraPrefs={handleUpdateCameraPrefs}
           liveBatchStatus={liveCameraStatus}
           onInstantSendPhoto={handleInstantSendPhoto}
           onFlushLiveBatch={handleFlushLiveCameraBatch}

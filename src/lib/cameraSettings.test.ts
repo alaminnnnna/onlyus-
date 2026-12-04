@@ -9,9 +9,27 @@ test('resolveCameraPreferences falls back cleanly on invalid input and respects 
   assert.deepEqual(resolveCameraPreferences('{bad-json'), DEFAULT_CAMERA_PREFERENCES);
   assert.deepEqual(
     resolveCameraPreferences(
-      JSON.stringify({ hqEnhance: false, instantLiveSend: false, livePhotoMotion: true }),
+      JSON.stringify({
+        hqEnhance: false,
+        instantLiveSend: false,
+        livePhotoMotion: true,
+        aspectRatio: '4:3',
+        showGrid: true,
+        timerSeconds: 3,
+      }),
     ),
-    { hqEnhance: false, instantLiveSend: false, livePhotoMotion: true },
+    {
+      hqEnhance: false,
+      instantLiveSend: false,
+      livePhotoMotion: true,
+      aspectRatio: '4:3',
+      showGrid: true,
+      timerSeconds: 3,
+    },
+  );
+  assert.deepEqual(
+    resolveCameraPreferences(JSON.stringify({ aspectRatio: 'weird', timerSeconds: 99 })),
+    DEFAULT_CAMERA_PREFERENCES,
   );
 });
 

@@ -385,6 +385,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               subtitle: 'Capture a brief 1.5s motion clip around every shutter press.',
               checked: cameraPrefs.livePhotoMotion,
             },
+            {
+              key: 'showGrid',
+              testId: 'setting-camera-grid',
+              title: 'Composition grid',
+              subtitle: 'Show subtle rule-of-thirds lines in the viewfinder.',
+              checked: cameraPrefs.showGrid,
+            },
           ] as const
         ).map((item) => (
           <div key={item.key} className="flex items-center justify-between gap-4 p-5">
@@ -418,6 +425,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         ))}
+
+        <div className="flex items-center justify-between gap-4 p-5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Default frame size</p>
+            <p className="theme-muted-text mt-0.5 text-xs">
+              Aspect ratio used when capturing inside camera.
+            </p>
+          </div>
+          <div className="theme-surface-alt flex shrink-0 items-center gap-1 rounded-xl border p-1">
+            {(['full', '4:3', '16:9', '1:1'] as const).map((ratio) => {
+              const active = cameraPrefs.aspectRatio === ratio;
+              return (
+                <button
+                  key={ratio}
+                  type="button"
+                  data-testid={`setting-camera-aspect-${ratio === 'full' ? 'full' : ratio.replace(':', 'x')}`}
+                  onClick={() => {
+                    triggerHaptic(10);
+                    onUpdateCameraPrefs({ ...cameraPrefs, aspectRatio: ratio });
+                  }}
+                  className={`cursor-pointer rounded-lg px-2 py-1.5 font-mono text-[11px] font-semibold uppercase transition-colors ${
+                    active ? 'theme-primary-btn' : 'theme-muted-text hover:opacity-80'
+                  }`}
+                >
+                  {ratio === 'full' ? 'Full' : ratio}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </section>
 
       {/* Notifications & Install */}
