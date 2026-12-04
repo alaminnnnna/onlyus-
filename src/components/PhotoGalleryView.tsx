@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Download, Grid3x3, Heart, LayoutGrid, Search, Trash2, X } from 'lucide-react';
+import { Check, Download, Grid3x3, Heart, Image, LayoutGrid, Search, Trash2, X } from 'lucide-react';
 import { downloadPhotosAsZip } from '../lib/download';
 import { filterGalleryPhotos, formatRelativeTime, type GalleryFilter } from '../lib/validation';
 import type { PhotoRecord, TransferRecord } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DecryptedPhoto } from './DecryptedPhoto';
+import { BlurFadeText } from './reactbits/BlurFadeText';
 
 interface PhotoGalleryViewProps {
   currentUserId: string;
@@ -157,10 +158,10 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
       {/* Header & Controls */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight">
+          <BlurFadeText as="h1" className="font-display text-2xl font-semibold tracking-tight">
             {activeTransferObj ? activeTransferObj.transfer_name || 'Private photos' : 'Shared Gallery'}
-          </h1>
-          <p className="mt-0.5 text-xs text-[#66615C] dark:text-[#9898A2]">
+          </BlurFadeText>
+          <p className="theme-muted-text mt-0.5 text-xs">
             <span className="tabular-nums">{filteredPhotos.length}</span> photo{filteredPhotos.length === 1 ? '' : 's'}
             {activeTransferObj && (
               <>
@@ -235,7 +236,7 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
 
       {/* Filter & Search Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex flex-wrap rounded-xl bg-[#EFECE7] p-1 dark:bg-[#1C1B20]">
+        <div className="theme-surface-alt inline-flex flex-wrap rounded-xl border p-1">
           {(['all', 'favorites', 'received', 'sent'] as const).map((key) => {
             const active = filterOwner === key;
             return (
@@ -244,17 +245,17 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
                 type="button"
                 onClick={() => setFilterOwner(key)}
                 aria-pressed={active}
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
                   active
-                    ? 'bg-white text-[#161413] shadow-xs dark:bg-[#121216] dark:text-[#F5F5F7]'
-                    : 'text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#FAF9F7]'
+                    ? 'bg-white text-[#161413] shadow-xs dark:bg-[#1E1E24] dark:text-[#F5F5F7]'
+                    : 'theme-muted-text hover:text-[#161413] dark:hover:text-[#F5F5F7]'
                 }`}
               >
                 {key === 'favorites' && (
                   <Heart
                     className={`h-3.5 w-3.5 ${
                       active || favoriteCount > 0
-                        ? 'fill-[#B83B52] text-[#B83B52] dark:fill-[#E1566E] dark:text-[#E1566E]'
+                        ? 'fill-rose-500 text-rose-500 dark:fill-rose-400 dark:text-rose-400'
                         : ''
                     }`}
                   />
@@ -269,7 +270,7 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
                         : 'Sent'}
                 </span>
                 {key === 'favorites' && favoriteCount > 0 && (
-                  <span className="font-mono text-[11px] tabular-nums text-[#66615C] dark:text-[#9898A2]">
+                  <span className="theme-muted-text font-mono text-[11px] tabular-nums">
                     {favoriteCount}
                   </span>
                 )}
@@ -286,7 +287,7 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by transfer or note..."
             aria-label="Search photos"
-            className="theme-surface min-h-[40px] w-full rounded-xl border pl-9 pr-3 text-sm outline-none transition-colors focus:border-[#B83B52] dark:focus:border-[#E1566E]"
+            className="theme-composer-input min-h-[40px] w-full rounded-xl border pl-9 pr-3 text-sm outline-none transition-colors focus:border-[#161413]/40 dark:focus:border-white/40"
           />
         </div>
       </div>
@@ -335,18 +336,26 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
 
       {/* Photo Grid Grouped by Date */}
       {filteredPhotos.length === 0 ? (
-        <div className="theme-surface theme-muted-text rounded-2xl border px-6 py-12 text-center">
-          <p className="text-sm">
+        <div className="theme-divider border-t pt-14 text-center">
+          <div className="theme-surface-alt theme-muted-text mx-auto flex h-11 w-11 items-center justify-center rounded-xl border">
+            <Image className="h-5 w-5" />
+          </div>
+          <p className="mt-4 font-display text-lg font-medium">
             {filterOwner === 'favorites' && !searchQuery.trim()
-              ? 'No favorite memories yet. Open a photo and tap the heart to save your favorites here.'
-              : 'No photos match your current view.'}
+              ? 'No favorite memories yet'
+              : 'No matching photos'}
+          </p>
+          <p className="theme-muted-text mx-auto mt-1 max-w-xs text-xs leading-relaxed">
+            {filterOwner === 'favorites' && !searchQuery.trim()
+              ? 'Open any photo and tap the heart to save your favorites here.'
+              : 'Try another filter or clear your search query.'}
           </p>
         </div>
       ) : (
         <div className="space-y-6">
           {dateGroups.map((group) => (
             <section key={group.label} className="space-y-2.5">
-              <h2 className="font-mono text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
+              <h2 className="theme-muted-text font-mono text-xs font-medium">
                 {group.label}
               </h2>
               <div className={gridClass}>
@@ -365,8 +374,8 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
                           ? `Select ${photo.original_filename}`
                           : `Open ${photo.original_filename}`
                       }
-                      className={`group relative aspect-square overflow-hidden rounded-xl bg-[#EFECE7] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83B52] dark:bg-[#1E1D22] ${
-                        isSelected ? 'ring-2 ring-[#B83B52] ring-offset-2 dark:ring-[#E1566E] dark:ring-offset-[#0A0A0C]' : ''
+                      className={`group relative aspect-square cursor-pointer overflow-hidden rounded-xl bg-black/[0.04] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#161413] dark:bg-white/[0.06] dark:focus-visible:ring-white ${
+                        isSelected ? 'ring-2 ring-[#161413] ring-offset-2 dark:ring-white dark:ring-offset-[#09090B]' : ''
                       }`}
                     >
                       <DecryptedPhoto
@@ -380,7 +389,7 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
                         <span
                           className={`absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border ${
                             isSelected
-                              ? 'border-[#B83B52] bg-[#B83B52] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#09090B]'
+                              ? 'border-[#161413] bg-[#161413] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#09090B]'
                               : 'border-white bg-black/45 text-transparent'
                           }`}
                         >
@@ -392,7 +401,7 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
                           aria-label="Favorited"
                           className="absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 backdrop-blur-xs"
                         >
-                          <Heart className="h-3.5 w-3.5 fill-[#E1566E] text-[#E1566E]" />
+                          <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
                         </span>
                       )}
                       {photo.viewing_mode === 'one_time' && (

@@ -90,7 +90,9 @@ test('pairing code normalization, formatting, and route parsing handle reserved 
 });
 
 test('imageProcessing filter presets build expected CSS filter strings', () => {
-  assert.equal(PHOTO_FILTER_PRESETS.length, 6);
+  assert.equal(PHOTO_FILTER_PRESETS.length, 8);
+  assert.ok(PHOTO_FILTER_PRESETS.some((p) => p.id === 'rose_gold'));
+  assert.ok(PHOTO_FILTER_PRESETS.some((p) => p.id === 'cool_mist'));
   assert.equal(buildCssFilterString('original', false), 'none');
   assert.equal(
     buildCssFilterString('original', true),

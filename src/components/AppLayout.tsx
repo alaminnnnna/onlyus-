@@ -29,6 +29,7 @@ interface AppLayoutProps {
   onDismissToast: (id: string) => void;
   onSelectTab: (tab: AppTab) => void;
   onStartSend: () => void;
+  onStartCamera?: () => void;
   children: React.ReactNode;
 }
 
@@ -49,6 +50,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   onDismissToast,
   onSelectTab,
   onStartSend,
+  onStartCamera,
   children,
 }) => {
   const isOnline = useOnlineStatus();
@@ -74,7 +76,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           : 'theme-canvas relative min-h-screen'
       }
     >
-      {/* Apple Liquid Glass Ambient Prismatic Mesh Canvas (refraction depth behind translucent surfaces) */}
+      {/* Subtle Architectural Prism Mesh (soft frosted refraction depth behind glass surfaces) */}
       {(isLiquidGlass || isMidnightGlass) && (
         <div
           aria-hidden="true"
@@ -82,27 +84,19 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
         >
           <div
-            className="absolute -left-[12%] -top-[14%] h-[58vh] w-[62vw] rounded-full blur-[95px]"
+            className="absolute -left-[12%] -top-[14%] h-[58vh] w-[62vw] rounded-full blur-[110px]"
             style={{
               background: isLiquidGlass
-                ? 'radial-gradient(circle, rgba(147, 197, 253, 0.52) 0%, rgba(186, 230, 253, 0.24) 60%, transparent 100%)'
-                : 'radial-gradient(circle, rgba(56, 189, 248, 0.18) 0%, rgba(99, 102, 241, 0.12) 60%, transparent 100%)',
+                ? 'radial-gradient(circle, rgba(203, 213, 225, 0.5) 0%, rgba(226, 232, 240, 0.25) 60%, transparent 100%)'
+                : 'radial-gradient(circle, rgba(51, 65, 85, 0.24) 0%, rgba(30, 41, 59, 0.14) 60%, transparent 100%)',
             }}
           />
           <div
-            className="absolute -right-[10%] top-[18%] h-[52vh] w-[54vw] rounded-full blur-[100px]"
+            className="absolute -right-[10%] top-[20%] h-[50vh] w-[54vw] rounded-full blur-[115px]"
             style={{
               background: isLiquidGlass
-                ? 'radial-gradient(circle, rgba(251, 207, 232, 0.56) 0%, rgba(244, 114, 182, 0.16) 62%, transparent 100%)'
-                : 'radial-gradient(circle, rgba(244, 96, 126, 0.18) 0%, rgba(192, 132, 252, 0.11) 60%, transparent 100%)',
-            }}
-          />
-          <div
-            className="absolute bottom-[-12%] left-[22%] h-[46vh] w-[58vw] rounded-full blur-[110px]"
-            style={{
-              background: isLiquidGlass
-                ? 'radial-gradient(circle, rgba(165, 243, 252, 0.45) 0%, rgba(254, 240, 138, 0.24) 55%, transparent 100%)'
-                : 'radial-gradient(circle, rgba(139, 92, 246, 0.15) 0%, rgba(30, 58, 138, 0.14) 60%, transparent 100%)',
+                ? 'radial-gradient(circle, rgba(219, 234, 254, 0.45) 0%, rgba(226, 232, 240, 0.2) 62%, transparent 100%)'
+                : 'radial-gradient(circle, rgba(71, 85, 105, 0.2) 0%, rgba(30, 58, 138, 0.12) 60%, transparent 100%)',
             }}
           />
         </div>
@@ -118,14 +112,20 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             onClick={() => onSelectTab('home')}
             className="shrink-0 cursor-pointer whitespace-nowrap font-display text-xl font-semibold tracking-tight"
           >
-            OnlyUs<span className="theme-accent-text">.</span>
+            OnlyUs<span className="theme-muted-text">.</span>
           </button>
 
           {/* Mobile compact partner indicator */}
-          <div className="flex min-w-0 items-center gap-1.5 text-xs text-[#66615C] dark:text-[#9898A2] md:hidden">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs theme-muted-text md:hidden">
             <span className="truncate font-medium text-[#161413] dark:text-[#F5F5F7]">{partnerName}</span>
             <span aria-hidden="true">·</span>
-            <span className={partnerOnline ? 'text-[#B83B52] dark:text-[#F4607E]' : ''}>
+            <span
+              className={
+                partnerOnline
+                  ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                  : 'theme-muted-text'
+              }
+            >
               {partnerOnline ? 'Active' : 'Away'}
             </span>
           </div>
@@ -156,7 +156,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                 >
                   <span>{item.label}</span>
                   {count > 0 && (
-                    <span className="ml-1.5 font-mono text-xs tabular-nums text-[#B83B52] dark:text-[#F4607E]">
+                    <span className="ml-1.5 font-mono text-xs tabular-nums text-emerald-700 dark:text-emerald-400">
                       ({count})
                     </span>
                   )}
@@ -164,7 +164,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                     <motion.span
                       layoutId="desktop-top-nav-underline"
                       transition={{ type: 'spring', stiffness: 480, damping: 32 }}
-                      className="absolute inset-x-0 -bottom-[21px] h-0.5 bg-[#B83B52] dark:bg-[#F4607E]"
+                      className="absolute inset-x-0 -bottom-[21px] h-0.5 bg-[#161413] dark:bg-[#F5F5F7]"
                     />
                   )}
                 </button>
@@ -205,7 +205,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           {showNotificationPrompt && onEnableNotifications && (
             <div
               data-testid="notification-permission-banner"
-              className="relative z-10 border-b border-[#B83B52]/20 bg-[#B83B52]/[0.05] px-4 py-2.5 dark:border-[#F4607E]/20 dark:bg-[#F4607E]/[0.08]"
+              className="theme-glass-panel relative z-10 border-x-0 border-t-0 px-4 py-2.5"
             >
               <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 text-xs">
                 <div className="flex items-center gap-2">
@@ -305,6 +305,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             unreadChatCount={unreadChatCount}
             onSelectTab={onSelectTab}
             onStartSend={onStartSend}
+            onStartCamera={onStartCamera}
           />
         </motion.div>
       )}

@@ -122,4 +122,5 @@ export interface SelectedPhotoDraft {
   isHeic: boolean;
   source: 'picker' | 'camera';
   caption?: string;
+  liveMotionFrames?: string[];
 }

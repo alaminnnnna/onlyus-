@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Check, Lock, ShieldAlert, Unlink } from 'lucide-react';
 import { api } from '../lib/api';
+import { type CameraPreferences } from '../lib/cameraSettings';
 import { triggerHaptic } from '../lib/haptics';
 import {
   type BrowserNotificationPermission,
@@ -12,13 +13,16 @@ import type { DeviceRecord, UserSnapshot } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PartnerPairAvatar } from './PartnerPairAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { BlurFadeText } from './reactbits/BlurFadeText';
 
 interface SettingsViewProps {
   snapshot: UserSnapshot;
   themeId: AppThemeId;
+  cameraPrefs: CameraPreferences;
   notificationPermission: BrowserNotificationPermission;
   onRequestNotifications: () => Promise<void>;
   onSelectTheme: (themeId: AppThemeId) => void;
+  onUpdateCameraPrefs: (next: CameraPreferences) => void;
   onProfileUpdated: (snapshot: UserSnapshot) => void;
   onLockRoom?: () => void;
   onUnpaired: (snapshot: UserSnapshot) => void;
@@ -28,9 +32,11 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   snapshot,
   themeId,
+  cameraPrefs,
   notificationPermission,
   onRequestNotifications,
   onSelectTheme,
+  onUpdateCameraPrefs,
   onProfileUpdated,
   onLockRoom,
   onUnpaired,
@@ -137,8 +143,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="animate-fade-up mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="mt-0.5 text-xs text-[#66615C] dark:text-[#9898A2]">
+        <BlurFadeText as="h1" className="font-display text-2xl font-semibold tracking-tight">
+          Settings
+        </BlurFadeText>
+        <p className="theme-muted-text mt-0.5 text-xs">
           Your device stays paired until you choose to disconnect.
         </p>
       </div>
@@ -158,7 +166,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               required
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="theme-surface-alt min-h-[44px] w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[#B83B52] dark:focus:border-[#F4607E]"
+              className="theme-composer-input min-h-[44px] w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[#161413] dark:focus:border-white/50"
             />
           </div>
           <button
@@ -175,7 +183,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="theme-surface rounded-2xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FAF9F7] text-[#B83B52] dark:bg-[#19191F] dark:text-[#F4607E]">
+            <div className="theme-surface-alt flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-[#161413] dark:text-[#F5F5F7]">
               <Lock className="h-4 w-4" />
             </div>
             <div>
@@ -213,7 +221,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               value={newRoomPassword}
               onChange={(e) => setNewRoomPassword(e.target.value)}
               placeholder={hasRoomPassword ? 'Enter new password (4+ chars)' : 'Set room password (4+ chars)'}
-              className="min-h-[44px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3.5 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
+              className="theme-composer-input min-h-[44px] w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[#161413] dark:focus:border-white/50"
             />
           </div>
           <button
@@ -264,8 +272,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }}
                 className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border text-left transition-all active:scale-[0.98] ${
                   active
-                    ? 'border-[#C82356] ring-2 ring-[#C82356]/30 dark:border-[#FF5E84] dark:ring-[#FF5E84]/35'
-                    : 'border-[#E9E6E1] hover:border-[#B83B52]/50 dark:border-white/[0.12] dark:hover:border-white/30'
+                    ? 'border-[#161413] ring-2 ring-[#161413]/20 dark:border-[#F5F5F7] dark:ring-white/25'
+                    : 'theme-divider hover:border-[#161413]/40 dark:hover:border-white/30'
                 }`}
               >
                 {/* Miniature Optical Preview Stage */}
@@ -342,6 +350,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
+      {/* Camera Preferences (HQ clarity, Instant live send, Live Photo motion) */}
+      <section
+        data-testid="settings-camera-section"
+        className="theme-surface theme-divider divide-y rounded-2xl border"
+      >
+        <div className="p-5">
+          <h2 className="text-base font-semibold">Camera &amp; Live Photo</h2>
+          <p className="theme-muted-text mt-0.5 text-xs">
+            Customize capture quality, instant background delivery, and motion frames.
+          </p>
+        </div>
+
+        {(
+          [
+            {
+              key: 'hqEnhance',
+              testId: 'setting-camera-hq',
+              title: 'HQ clarity enhance',
+              subtitle: 'Auto-balance crisp detail and dynamic range on every snap.',
+              checked: cameraPrefs.hqEnhance,
+            },
+            {
+              key: 'instantLiveSend',
+              testId: 'setting-camera-instant',
+              title: 'Instant background send',
+              subtitle: 'Deliver shots to your partner right away without pausing to review.',
+              checked: cameraPrefs.instantLiveSend,
+            },
+            {
+              key: 'livePhotoMotion',
+              testId: 'setting-camera-livephoto',
+              title: 'Live Photo motion',
+              subtitle: 'Capture a brief 1.5s motion clip around every shutter press.',
+              checked: cameraPrefs.livePhotoMotion,
+            },
+          ] as const
+        ).map((item) => (
+          <div key={item.key} className="flex items-center justify-between gap-4 p-5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{item.title}</p>
+              <p className="theme-muted-text mt-0.5 text-xs">{item.subtitle}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={item.checked}
+              data-testid={item.testId}
+              onClick={() => {
+                triggerHaptic(8);
+                onUpdateCameraPrefs({
+                  ...cameraPrefs,
+                  [item.key]: !item.checked,
+                });
+              }}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                item.checked
+                  ? 'border-transparent bg-emerald-600 dark:bg-emerald-500'
+                  : 'theme-surface-alt'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                  item.checked ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        ))}
+      </section>
+
       {/* Notifications & Install */}
       <section className="theme-surface theme-divider divide-y rounded-2xl border">
 
@@ -371,7 +449,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }}
               className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#22222A]"
             >
-              <Bell className="h-4 w-4 text-[#B83B52] dark:text-[#F4607E]" />
+              <Bell className="h-4 w-4" />
               <span>Test alert</span>
             </button>
           ) : notificationPermission !== 'unsupported' ? (

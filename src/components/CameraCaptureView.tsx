@@ -3,24 +3,26 @@ import {
   ArrowLeft,
   Camera,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   RefreshCw,
   RotateCcw,
   Send,
-  Sparkles,
   Trash2,
-  Zap,
+  X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import type { CameraPreferences } from '../lib/cameraSettings';
 import { triggerHaptic } from '../lib/haptics';
 import {
   buildCssFilterString,
+  calculateObjectCoverCrop,
   CAMERA_FACING_STORAGE_KEY,
   type CameraFacingMode,
+  DEFAULT_STYLE_ADJUSTMENTS,
   PHOTO_FILTER_PRESETS,
   type PhotoFilterPreset,
+  type PhotographicStyleAdjustments,
   processCameraFrameToBlob,
   processImageBlobWithOptions,
   resolveInitialCameraFacing,
@@ -29,6 +31,8 @@ import { type LiveBatchStatus } from '../lib/liveCameraQueue';
 import type { SelectedPhotoDraft } from '../types';
 
 interface CameraCaptureViewProps {
+  cameraPrefs: CameraPreferences;
+  onToggleLivePhoto?: () => void;
   liveBatchStatus?: LiveBatchStatus;
   onAddAndGoToSend: (captured: SelectedPhotoDraft[]) => void;
   onInstantSendPhoto?: (draft: SelectedPhotoDraft) => void;
@@ -41,6 +45,7 @@ interface PendingShotState {
   rawBlob: Blob;
   bakedFilter: PhotoFilterPreset;
   bakedEnhance: boolean;
+  bakedAdjustments: PhotographicStyleAdjustments;
   width: number;
   height: number;
 }
@@ -57,11 +62,11 @@ function persistCameraFacing(mode: CameraFacingMode): void {
   try {
     window.localStorage.setItem(CAMERA_FACING_STORAGE_KEY, mode);
   } catch {
-    // Ignore storage quota/privacy mode errors
+    // Ignore storage errors
   }
 }
 
-// Classic iPhone Camera 3-overlapping-circles Effects icon
+// iPhone Photographic Styles / Effects overlapping circles icon
 const EffectsCirclesIcon: React.FC<{ className?: string }> = ({ className = 'h-4 w-4' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
     <circle cx="12" cy="8.2" r="5" />
@@ -70,7 +75,24 @@ const EffectsCirclesIcon: React.FC<{ className?: string }> = ({ className = 'h-4
   </svg>
 );
 
+// Concentric Live Photo ring indicator icon
+const LivePhotoRingsIcon: React.FC<{ active?: boolean; className?: string }> = ({
+  active = false,
+  className = 'h-4 w-4',
+}) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="9" strokeDasharray={active ? undefined : '2.6 2.6'} />
+    <circle cx="12" cy="12" r="5" />
+    <circle cx="12" cy="12" r="1.6" fill="currentColor" />
+  </svg>
+);
+
+const DOT_ROWS = 9;
+const DOT_COLS = 9;
+
 export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
+  cameraPrefs,
+  onToggleLivePhoto,
   liveBatchStatus,
   onAddAndGoToSend,
   onInstantSendPhoto,
@@ -79,25 +101,23 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const wheelRef = useRef<HTMLDivElement>(null);
+  const padRef = useRef<HTMLDivElement>(null);
+  const sliderRef = useRef<HTMLDivElement>(null);
+  const motionCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const motionBufferRef = useRef<string[]>([]);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const filterBadgeTimerRef = useRef<number | null>(null);
-  const scrollRafRef = useRef<number | null>(null);
-  const suppressScrollSelectUntilRef = useRef(0);
-  const carouselDragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startScrollLeft: number;
-    didDrag: boolean;
-  } | null>(null);
 
   const [facingMode, setFacingMode] = useState<CameraFacingMode>(() => readSavedCameraFacing());
   const [cameraActive, setCameraActive] = useState(false);
+  const [startingCamera, setStartingCamera] = useState(true);
   const [filterPreset, setFilterPreset] = useState<PhotoFilterPreset>('original');
-  const [filterStripOpen, setFilterStripOpen] = useState(true);
-  const [enhanceOn, setEnhanceOn] = useState(true);
-  const [instantSendMode, setInstantSendMode] = useState(Boolean(onInstantSendPhoto));
+  const [styleAdjustments, setStyleAdjustments] = useState<PhotographicStyleAdjustments>({
+    ...DEFAULT_STYLE_ADJUSTMENTS,
+  });
+  const [stylesPadOpen, setStylesPadOpen] = useState(true);
   const [captureFlash, setCaptureFlash] = useState(false);
+  const [liveBadgePulse, setLiveBadgePulse] = useState(false);
   const [filterBadgeVisible, setFilterBadgeVisible] = useState(false);
   const [swipeDragX, setSwipeDragX] = useState(0);
 
@@ -106,12 +126,17 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
   const [capturedList, setCapturedList] = useState<SelectedPhotoDraft[]>([]);
   const [applyingFilter, setApplyingFilter] = useState(false);
 
+  // Settings-driven behavior (controlled cleanly in SettingsView)
+  const enhanceOn = cameraPrefs.hqEnhance;
+  const instantSendMode = Boolean(onInstantSendPhoto) && cameraPrefs.instantLiveSend;
+  const livePhotoEnabled = cameraPrefs.livePhotoMotion;
+
   // Front camera is permanently mirrored by default; rear camera is unmirrored
   const isMirrored = facingMode === 'user';
 
   const previewCssFilter = useMemo(
-    () => buildCssFilterString(filterPreset, enhanceOn),
-    [filterPreset, enhanceOn],
+    () => buildCssFilterString(filterPreset, enhanceOn, styleAdjustments),
+    [filterPreset, enhanceOn, styleAdjustments],
   );
 
   const activeIndex = useMemo(() => {
@@ -132,16 +157,19 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
       }
       streamRef.current = null;
     }
+    motionBufferRef.current = [];
     setCameraActive(false);
   };
 
-  const startCamera = async (modeOverride?: CameraFacingMode) => {
+  const startCamera = useCallback(async (modeOverride?: CameraFacingMode) => {
     const targetMode = modeOverride ?? facingMode;
     setPermissionError(null);
+    setStartingCamera(true);
     stopCamera();
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setPermissionError('Camera access is not supported on this browser or requires HTTPS.');
+      setStartingCamera(false);
       return;
     }
 
@@ -159,64 +187,85 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
       });
       streamRef.current = stream;
       setCameraActive(true);
+      setStartingCamera(false);
       requestAnimationFrame(() => {
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
         }
       });
     } catch {
+      setStartingCamera(false);
       setPermissionError(
-        'Camera permission was denied or no camera was found. Allow camera access in browser settings and try again.',
+        'Allow camera access in your browser settings, then tap Retry.',
       );
     }
-  };
+  }, [facingMode]);
 
+  // Automatically open camera on mount (no useless "Camera ready" gate)
   useEffect(() => {
-    let cancelled = false;
-    if (navigator.permissions?.query) {
-      navigator.permissions
-        .query({ name: 'camera' as PermissionName })
-        .then((status) => {
-          if (!cancelled && status.state === 'granted') {
-            void startCamera(readSavedCameraFacing());
-          }
-        })
-        .catch(() => {});
-    }
+    void startCamera(readSavedCameraFacing());
     return () => {
-      cancelled = true;
       if (filterBadgeTimerRef.current !== null) {
         clearTimeout(filterBadgeTimerRef.current);
-      }
-      if (scrollRafRef.current !== null) {
-        cancelAnimationFrame(scrollRafRef.current);
       }
       stopCamera();
     };
   }, []);
 
-  const centerCarouselOnPreset = useCallback((id: PhotoFilterPreset, smooth = true) => {
-    const container = wheelRef.current;
-    if (!container) return;
-    const activeEl = container.querySelector<HTMLElement>(`[data-filter-id="${id}"]`);
-    if (!activeEl) return;
-    suppressScrollSelectUntilRef.current = Date.now() + (smooth ? 360 : 80);
-    const targetScrollLeft =
-      activeEl.offsetLeft + activeEl.offsetWidth / 2 - container.clientWidth / 2;
-    container.scrollTo({
-      left: Math.max(0, targetScrollLeft),
-      behavior: smooth ? 'smooth' : 'auto',
-    });
-  }, []);
+  // Rolling Live Photo ring buffer (~1.1s compact motion frames when Live Photo Motion is enabled)
+  const captureLightweightMotionFrame = useCallback((): string | null => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return null;
+    const rect = video.getBoundingClientRect();
+    const { sx, sy, sw, sh } = calculateObjectCoverCrop(
+      video.videoWidth,
+      video.videoHeight,
+      rect.width,
+      rect.height,
+    );
+    const targetW = 240;
+    const targetH = Math.max(120, Math.round((targetW * sh) / Math.max(1, sw)));
+    let canvas = motionCanvasRef.current;
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      motionCanvasRef.current = canvas;
+    }
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
 
-  // Keep active circle centered in carousel whenever opened or filter changes via swipe/arrows
+    if ('filter' in ctx && previewCssFilter !== 'none') {
+      ctx.filter = previewCssFilter;
+    } else if ('filter' in ctx) {
+      ctx.filter = 'none';
+    }
+    ctx.save();
+    if (isMirrored) {
+      ctx.translate(targetW, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+    ctx.restore();
+    return canvas.toDataURL('image/jpeg', 0.62);
+  }, [isMirrored, previewCssFilter]);
+
   useEffect(() => {
-    if (!filterStripOpen) return;
-    const id = requestAnimationFrame(() => {
-      centerCarouselOnPreset(filterPreset, true);
-    });
-    return () => cancelAnimationFrame(id);
-  }, [filterStripOpen, filterPreset, centerCarouselOnPreset]);
+    if (!cameraActive || pendingShot || !livePhotoEnabled) {
+      motionBufferRef.current = [];
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const frame = captureLightweightMotionFrame();
+      if (!frame) return;
+      const buf = motionBufferRef.current;
+      buf.push(frame);
+      if (buf.length > 9) {
+        buf.shift();
+      }
+    }, 125);
+    return () => clearInterval(timer);
+  }, [cameraActive, pendingShot, livePhotoEnabled, captureLightweightMotionFrame]);
 
   const showBriefFilterLabel = () => {
     if (filterBadgeTimerRef.current !== null) {
@@ -236,76 +285,10 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
     showBriefFilterLabel();
   };
 
-  // Interactive Carousel scroll-to-center auto selection
-  const handleCarouselScroll = () => {
-    if (Date.now() < suppressScrollSelectUntilRef.current) return;
-    if (scrollRafRef.current !== null) return;
-
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      const container = wheelRef.current;
-      if (!container) return;
-      const centerX = container.scrollLeft + container.clientWidth / 2;
-      const buttons = container.querySelectorAll<HTMLElement>('[data-filter-id]');
-      let closestId: PhotoFilterPreset | null = null;
-      let closestDist = Infinity;
-
-      buttons.forEach((btn) => {
-        const btnCenter = btn.offsetLeft + btn.offsetWidth / 2;
-        const dist = Math.abs(btnCenter - centerX);
-        if (dist < closestDist) {
-          closestDist = dist;
-          closestId = btn.dataset.filterId as PhotoFilterPreset;
-        }
-      });
-
-      if (closestId && closestId !== filterPreset) {
-        triggerHaptic(5);
-        setFilterPreset(closestId);
-      }
-    });
-  };
-
-  const handleCarouselPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'touch') return; // Touch scrolls natively
-    const container = wheelRef.current;
-    if (!container) return;
-    carouselDragRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startScrollLeft: container.scrollLeft,
-      didDrag: false,
-    };
-  };
-
-  const handleCarouselPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = carouselDragRef.current;
-    const container = wheelRef.current;
-    if (!drag || !container || drag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - drag.startX;
-    if (Math.abs(dx) > 6) {
-      drag.didDrag = true;
-      container.scrollLeft = drag.startScrollLeft - dx;
-    }
-  };
-
-  const handleCarouselPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = carouselDragRef.current;
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    if (drag.didDrag) {
-      window.setTimeout(() => {
-        if (carouselDragRef.current === null) return;
-      }, 0);
-    }
-    window.setTimeout(() => {
-      carouselDragRef.current = null;
-    }, 50);
-  };
-
   // Screen-wide Viewfinder Gesture Swipe-to-Filter
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest('button') || target.closest('[data-testid="camera-filter-carousel"]')) {
+    if (target.closest('button') || target.closest('[data-testid="ios-style-pad"]')) {
       return;
     }
     swipeStartRef.current = { x: e.clientX, y: e.clientY };
@@ -335,23 +318,59 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
     }
   };
 
+  // 2D Tone / Color iOS Photographic Styles Pad interaction
+  const updatePadFromPointer = (clientX: number, clientY: number) => {
+    const pad = padRef.current;
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const nextColor = Math.round((nx - 0.5) * 200);
+    const nextTone = Math.round((0.5 - ny) * 200);
+    setStyleAdjustments((prev) => ({
+      ...prev,
+      tone: nextTone,
+      color: nextColor,
+    }));
+  };
+
+  const updatePaletteFromPointer = (clientX: number) => {
+    const slider = sliderRef.current;
+    if (!slider) return;
+    const rect = slider.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    setStyleAdjustments((prev) => ({
+      ...prev,
+      palette: Math.round(nx * 100),
+    }));
+  };
+
+  const handleResetStyles = () => {
+    triggerHaptic(8);
+    setFilterPreset('original');
+    setStyleAdjustments({ ...DEFAULT_STYLE_ADJUSTMENTS });
+  };
+
   const handleSwitchCamera = () => {
     const next: CameraFacingMode = facingMode === 'environment' ? 'user' : 'environment';
     triggerHaptic(8);
     persistCameraFacing(next);
     setFacingMode(next);
-    if (cameraActive) {
-      void startCamera(next);
-    }
+    void startCamera(next);
   };
 
   const finalizeShotWithCurrentStyle = async (shot: PendingShotState): Promise<SelectedPhotoDraft> => {
-    if (shot.bakedFilter === filterPreset && shot.bakedEnhance === enhanceOn) {
+    const sameAdj =
+      shot.bakedAdjustments.tone === styleAdjustments.tone &&
+      shot.bakedAdjustments.color === styleAdjustments.color &&
+      shot.bakedAdjustments.palette === styleAdjustments.palette;
+    if (shot.bakedFilter === filterPreset && shot.bakedEnhance === enhanceOn && sameAdj) {
       return shot.draft;
     }
     const styledBlob = await processImageBlobWithOptions(shot.rawBlob, {
       filter: filterPreset,
       enhance: enhanceOn,
+      styleAdjustments,
     });
     const file = new File([styledBlob], shot.draft.name, { type: 'image/jpeg' });
     URL.revokeObjectURL(shot.draft.previewUrl);
@@ -371,10 +390,19 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
     setCaptureFlash(true);
     window.setTimeout(() => setCaptureFlash(false), 110);
 
+    const bufferedFrames = livePhotoEnabled ? [...motionBufferRef.current] : [];
+    if (livePhotoEnabled) {
+      const currentFrame = captureLightweightMotionFrame();
+      if (currentFrame) bufferedFrames.push(currentFrame);
+      setLiveBadgePulse(true);
+      window.setTimeout(() => setLiveBadgePulse(false), 650);
+    }
+
     const processed = await processCameraFrameToBlob(video, {
       mirror: isMirrored,
       filter: instantSendMode ? filterPreset : 'original',
       enhance: instantSendMode ? enhanceOn : false,
+      styleAdjustments: instantSendMode ? styleAdjustments : undefined,
     });
     if (!processed) return;
 
@@ -389,10 +417,10 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
       mimeType: 'image/jpeg',
       isHeic: false,
       source: 'camera',
+      liveMotionFrames: bufferedFrames.length >= 2 ? bufferedFrames : undefined,
     };
 
     if (instantSendMode && onInstantSendPhoto) {
-      // Non-blocking background enqueue so rapid burst shots are super fast
       onInstantSendPhoto(draft);
       return;
     }
@@ -402,6 +430,7 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
       rawBlob: processed.blob,
       bakedFilter: 'original',
       bakedEnhance: false,
+      bakedAdjustments: { ...DEFAULT_STYLE_ADJUSTMENTS },
       width: processed.width,
       height: processed.height,
     });
@@ -459,383 +488,331 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
   };
 
   const incomingSwipePreset = swipeDragX < 0 ? nextPreset : prevPreset;
+  const padThumbLeftPct = ((styleAdjustments.color + 100) / 200) * 100;
+  const padThumbTopPct = ((100 - styleAdjustments.tone) / 200) * 100;
+  const isStyleModified =
+    filterPreset !== 'original' ||
+    styleAdjustments.tone !== 0 ||
+    styleAdjustments.color !== 0 ||
+    styleAdjustments.palette !== DEFAULT_STYLE_ADJUSTMENTS.palette;
 
   return (
     <div
       data-testid="camera-fullscreen-stage"
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-black text-white select-none"
+      className="theme-canvas fixed inset-0 z-50 flex flex-col overflow-hidden select-none"
     >
-      {/* Full-Viewport Camera Viewfinder (Swipe horizontally anywhere on stage to switch filters) */}
-      <div
-        data-testid="camera-stage-surface"
-        onPointerDown={handleStagePointerDown}
-        onPointerMove={handleStagePointerMove}
-        onPointerUp={finishStageSwipe}
-        onPointerCancel={finishStageSwipe}
-        style={{ touchAction: 'pan-y' }}
-        className="relative flex-1 overflow-hidden bg-black"
-      >
-        {/* Live Camera Video (Front permanently mirrored) */}
-        {cameraActive && !pendingShot && (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            style={{
-              transform: isMirrored ? 'scaleX(-1)' : undefined,
-              filter: previewCssFilter,
-            }}
-            data-mirrored={isMirrored ? 'true' : 'false'}
-            className="h-full w-full object-cover transition-[filter] duration-150"
-          />
-        )}
+      {/* Top Bar: Theme-Aware Chrome + iOS Tone/Color/Palette Live Readout */}
+      <header className="pt-safe flex shrink-0 items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
+        <button
+          type="button"
+          onClick={handleExit}
+          aria-label="Back from camera"
+          data-testid="camera-back-button"
+          className="theme-surface-alt flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-opacity hover:opacity-80"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
 
-        {/* Captured Shot Preview */}
-        {pendingShot && (
-          <div className="flex h-full w-full items-center justify-center bg-black p-2">
-            <div
-              style={{ aspectRatio: `${pendingShot.width} / ${pendingShot.height}` }}
-              className="relative max-h-full max-w-full overflow-hidden rounded-2xl bg-black"
-            >
-              <img
-                src={pendingShot.draft.previewUrl}
-                alt="Captured preview"
-                style={{ filter: previewCssFilter }}
-                className="h-full w-full object-contain transition-[filter] duration-150"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Ready State (before camera opens) */}
-        {!cameraActive && !pendingShot && (
-          <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] backdrop-blur-xl">
-              <Camera className="h-6 w-6" />
-            </div>
-            <p className="mt-4 font-display text-xl font-semibold">Camera ready</p>
-            <p className="mt-1 text-xs text-zinc-400">
-              {facingMode === 'user' ? 'Front camera · Mirrored' : 'Rear camera'} · {activePreset.label}
-            </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                data-testid="open-camera-button"
-                onClick={() => void startCamera(facingMode)}
-                className="min-h-[48px] cursor-pointer rounded-full bg-white px-7 text-sm font-semibold text-[#09090B] transition-transform active:scale-95 hover:bg-zinc-100"
-              >
-                Open {facingMode === 'user' ? 'Front' : 'Rear'} Camera
-              </button>
-              <button
-                type="button"
-                data-testid="camera-facing-pre-toggle"
-                onClick={handleSwitchCamera}
-                aria-label="Switch default camera"
-                className="inline-flex min-h-[48px] cursor-pointer items-center gap-2 rounded-full border border-white/25 bg-white/12 px-4 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-xl hover:bg-white/20"
-              >
-                <RefreshCw className="h-4 w-4" />
-                <span>{facingMode === 'user' ? 'Front' : 'Rear'}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Capture Flash */}
-        {captureFlash && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-white/55" />
-        )}
-
-        {/* Real-Time Instagram/Snapchat-Style Gesture Swipe-to-Filter Overlay */}
-        {Math.abs(swipeDragX) > 12 && (
-          <div
-            data-testid="camera-swipe-overlay"
-            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
-          >
-            {/* Soft Directional Refraction Wash */}
-            <div
-              className="absolute inset-y-0 w-24 opacity-45 blur-2xl"
-              style={{
-                background: incomingSwipePreset.swatchGradient,
-                right: swipeDragX < 0 ? 0 : undefined,
-                left: swipeDragX > 0 ? 0 : undefined,
-              }}
-            />
-            <div
-              style={{ transform: `translateX(${swipeDragX * 0.25}px)` }}
-              className="flex items-center gap-3 rounded-full border border-white/30 bg-black/55 px-4 py-2 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-2xl"
-            >
-              <span className="flex items-center gap-1 text-[11px] text-white/60">
-                <ChevronLeft className="h-3.5 w-3.5" />
-                {prevPreset.label}
-              </span>
-              <span className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">
-                <span
-                  className="h-2.5 w-2.5 rounded-full ring-1 ring-white/60"
-                  style={{ background: incomingSwipePreset.swatchGradient }}
-                />
-                {Math.abs(swipeDragX) >= 36 ? incomingSwipePreset.label : activePreset.label}
-              </span>
-              <span className="flex items-center gap-1 text-[11px] text-white/60">
-                {nextPreset.label}
-                <ChevronRight className="h-3.5 w-3.5" />
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* Brief Swipe Filter Settled Badge */}
-        <AnimatePresence>
-          {filterBadgeVisible && swipeDragX === 0 && (
-            <motion.div
-              data-testid="camera-swipe-settled-badge"
-              initial={{ opacity: 0, scale: 0.9, y: -4 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              transition={{ duration: 0.16 }}
-              className="pointer-events-none absolute left-1/2 top-16 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/25 bg-black/60 px-4 py-1.5 text-xs font-semibold tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-2xl"
-            >
-              <span
-                className="h-2.5 w-2.5 rounded-full ring-1 ring-white/60"
-                style={{ background: activePreset.swatchGradient }}
-              />
-              <span>{activePreset.label}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Floating Top Liquid-Glass Controls Inside Preview */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2 sm:inset-x-5 sm:top-4">
-          <div className="pointer-events-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExit}
-              aria-label="Back from camera"
-              data-testid="camera-back-button"
-              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-black/45 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-2xl transition-colors hover:bg-black/65"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-
-            {!pendingShot && (
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(8);
-                  setEnhanceOn((e) => !e);
-                }}
-                aria-pressed={enhanceOn}
-                className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium backdrop-blur-2xl transition-colors ${
-                  enhanceOn
-                    ? 'border-[#F4607E]/60 bg-[#F4607E] text-[#09090B] shadow-[0_6px_18px_rgba(244,96,126,0.35)]'
-                    : 'border-white/25 bg-black/45 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-black/65'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>HQ</span>
-              </button>
-            )}
-          </div>
-
-          <div className="pointer-events-auto flex items-center gap-2">
-            {liveBatchStatus && liveBatchStatus.total > 0 && (
-              <span
-                data-testid="camera-live-batch-status"
-                className="rounded-full border border-white/25 bg-black/55 px-3 py-1.5 font-mono text-[11px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-2xl"
-              >
-                {liveBatchStatus.isBusy
-                  ? `Sending ${liveBatchStatus.uploaded}/${liveBatchStatus.total}...`
-                  : `${liveBatchStatus.uploaded} sent live`}
-              </span>
-            )}
-
-            {onInstantSendPhoto && !pendingShot && (
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(8);
-                  setInstantSendMode((m) => {
-                    if (m) onFlushLiveBatch?.();
-                    return !m;
-                  });
-                }}
-                aria-pressed={instantSendMode}
-                data-testid="camera-instant-toggle"
-                className={`inline-flex h-9 cursor-pointer items-center gap-1 rounded-full border px-3 text-xs font-medium backdrop-blur-2xl transition-colors ${
-                  instantSendMode
-                    ? 'border-[#F4607E]/60 bg-[#F4607E]/90 text-[#09090B] shadow-[0_6px_18px_rgba(244,96,126,0.35)]'
-                    : 'border-white/25 bg-black/45 text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-black/65'
-                }`}
-              >
-                <Zap className="h-3.5 w-3.5" />
-                <span>{instantSendMode ? 'Live' : 'Keep'}</span>
-              </button>
-            )}
-
-            {(capturedList.length > 0 || pendingShot) && (
-              <button
-                type="button"
-                disabled={applyingFilter}
-                onClick={() => void handleDoneAndSend()}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#09090B] shadow-md disabled:opacity-50"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Send ({capturedList.length + (pendingShot ? 1 : 0)})</span>
-              </button>
-            )}
-          </div>
+        {/* iOS Photographic Styles Readout Pill */}
+        <div
+          data-testid="camera-telemetry-bar"
+          className="theme-surface flex items-center gap-3 rounded-full border px-3.5 py-1.5 font-mono text-[10.5px] font-semibold tracking-wider tabular-nums"
+        >
+          <span>
+            <span className="theme-muted-text mr-1">TONE</span>
+            {styleAdjustments.tone}
+          </span>
+          <span>
+            <span className="theme-muted-text mr-1">COLOR</span>
+            {styleAdjustments.color}
+          </span>
+          <span>
+            <span className="theme-muted-text mr-1">PALETTE</span>
+            {styleAdjustments.palette}
+          </span>
         </div>
 
-        {/* Permission Error Overlay */}
-        {permissionError && (
-          <div
-            role="alert"
-            className="absolute inset-x-4 top-16 z-30 mx-auto max-w-md rounded-2xl border border-red-400/40 bg-red-950/85 px-4 py-3 text-center text-xs text-red-100 backdrop-blur-xl"
-          >
-            {permissionError}
-          </div>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {liveBatchStatus && liveBatchStatus.total > 0 && (
+            <span
+              data-testid="camera-live-batch-status"
+              className="theme-surface rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-medium tabular-nums"
+            >
+              {liveBatchStatus.isBusy
+                ? `${liveBatchStatus.uploaded}/${liveBatchStatus.total}`
+                : `${liveBatchStatus.uploaded} sent`}
+            </span>
+          )}
 
-        {/* Centered-Snap Interactive Swipe Filter Carousel & Minimizable Active Filter Pill */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center px-3">
-          <AnimatePresence mode="wait">
-            {filterStripOpen ? (
-              <motion.div
-                key="interactive-filter-carousel"
-                initial={{ opacity: 0, y: 14, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 10, scale: 0.96 }}
-                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                data-testid="camera-filter-strip"
-                className="pointer-events-auto relative flex w-full max-w-md flex-col items-center"
+          {onToggleLivePhoto && !pendingShot && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(8);
+                onToggleLivePhoto();
+              }}
+              aria-pressed={livePhotoEnabled}
+              aria-label="Toggle Live Photo motion"
+              data-testid="camera-livephoto-toggle"
+              className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border transition-colors ${
+                livePhotoEnabled
+                  ? 'border-amber-500/60 bg-amber-400/15 text-amber-600 dark:text-amber-300'
+                  : 'theme-surface-alt theme-muted-text'
+              }`}
+            >
+              <LivePhotoRingsIcon active={livePhotoEnabled} className="h-4.5 w-4.5" />
+            </button>
+          )}
+
+          {(capturedList.length > 0 || pendingShot) && (
+            <button
+              type="button"
+              disabled={applyingFilter}
+              onClick={() => void handleDoneAndSend()}
+              className="theme-primary-btn inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold shadow-sm disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{capturedList.length + (pendingShot ? 1 : 0)}</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Center Viewfinder Stage (Framed cleanly on active theme canvas) */}
+      <div className="relative mx-auto flex w-full max-w-lg flex-1 flex-col px-2.5 sm:px-4">
+        <div
+          data-testid="camera-stage-surface"
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={finishStageSwipe}
+          onPointerCancel={finishStageSwipe}
+          style={{ touchAction: 'pan-y' }}
+          className="relative flex-1 overflow-hidden rounded-[28px] border border-black/[0.1] bg-[#0B0C10] shadow-[0_18px_42px_-18px_rgba(0,0,0,0.4)] dark:border-white/[0.12]"
+        >
+          {/* Live Camera Video */}
+          {cameraActive && !pendingShot && (
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              style={{
+                transform: isMirrored ? 'scaleX(-1)' : undefined,
+                filter: previewCssFilter,
+              }}
+              data-mirrored={isMirrored ? 'true' : 'false'}
+              className="h-full w-full object-cover transition-[filter] duration-150"
+            />
+          )}
+
+          {/* Captured Shot Review */}
+          {pendingShot && (
+            <div className="flex h-full w-full items-center justify-center bg-black p-2">
+              <div
+                style={{ aspectRatio: `${pendingShot.width} / ${pendingShot.height}` }}
+                className="relative max-h-full max-w-full overflow-hidden rounded-2xl bg-black"
               >
-                {/* Interactive Filter Carousel Container with Center Lens Reticle */}
-                <div
-                  data-testid="camera-filter-carousel"
-                  className="relative flex w-full items-center"
-                >
-                  {/* Fixed Center Selection Ring (slides stay inside this target as icons glide left/right) */}
-                  <div
-                    aria-hidden="true"
-                    data-testid="camera-carousel-center-ring"
-                    className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-[54px] w-[54px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_24px_rgba(255,255,255,0.4),inset_0_1px_2px_rgba(255,255,255,0.75)]"
-                  />
+                <img
+                  src={pendingShot.draft.previewUrl}
+                  alt="Captured preview"
+                  style={{ filter: previewCssFilter }}
+                  className="h-full w-full object-contain transition-[filter] duration-150"
+                />
+              </div>
+            </div>
+          )}
 
-                  <div
-                    ref={wheelRef}
-                    onScroll={handleCarouselScroll}
-                    onPointerDown={handleCarouselPointerDown}
-                    onPointerMove={handleCarouselPointerMove}
-                    onPointerUp={handleCarouselPointerUp}
-                    onPointerCancel={handleCarouselPointerUp}
-                    style={{ paddingInline: 'calc(50% - 22px)' }}
-                    className="flex w-full snap-x snap-mandatory items-center gap-4 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          {/* Minimal Permission Fallback (Only shown if camera blocked or waiting on prompt; zero "Camera ready" slop) */}
+          {!cameraActive && !pendingShot && (
+            <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center text-white">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10">
+                <Camera className="h-5 w-5 text-white/85" />
+              </div>
+              {permissionError ? (
+                <>
+                  <p className="mt-3 max-w-xs text-xs leading-relaxed text-zinc-300">
+                    {permissionError}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="open-camera-button"
+                    onClick={() => void startCamera(facingMode)}
+                    className="mt-4 min-h-[42px] cursor-pointer rounded-full bg-white px-6 text-xs font-semibold text-[#09090B] transition-transform active:scale-95"
                   >
-                    {PHOTO_FILTER_PRESETS.map((preset) => {
-                      const selected = filterPreset === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          data-filter-id={preset.id}
-                          aria-pressed={selected}
-                          aria-label={`Select ${preset.label} filter`}
-                          data-testid={`camera-filter-${preset.id}`}
-                          onClick={() => {
-                            if (carouselDragRef.current?.didDrag) return;
-                            triggerHaptic(8);
-                            setFilterPreset(preset.id);
-                            centerCarouselOnPreset(preset.id, true);
-                            setFilterStripOpen(false);
-                          }}
-                          className="flex shrink-0 snap-center cursor-pointer flex-col items-center focus:outline-none"
-                        >
-                          <span
-                            className={`flex h-11 w-11 items-center justify-center rounded-full border border-white/35 shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-transform duration-150 ${
-                              selected ? 'scale-110' : 'scale-90 opacity-75 hover:opacity-100'
-                            }`}
-                            style={{ background: preset.swatchGradient }}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                    Retry Camera
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="open-camera-button"
+                  onClick={() => void startCamera(facingMode)}
+                  className="mt-4 min-h-[42px] cursor-pointer rounded-full border border-white/25 bg-white/12 px-5 text-xs font-medium text-white backdrop-blur-md hover:bg-white/20"
+                >
+                  {startingCamera ? 'Starting camera...' : 'Open Camera'}
+                </button>
+              )}
+            </div>
+          )}
 
-                {/* Centered Active Filter Label + Collapse Control */}
-                <div className="mt-1 flex items-center gap-2 rounded-full border border-white/25 bg-black/55 px-3 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-2xl">
+          {/* Rule-of-Thirds Fine Photographic Grid */}
+          {!pendingShot && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3"
+            >
+              <span className="border-b border-r border-white/15" />
+              <span className="border-b border-r border-white/15" />
+              <span className="border-b border-white/15" />
+              <span className="border-b border-r border-white/15" />
+              <span className="border-b border-r border-white/15" />
+              <span className="border-b border-white/15" />
+              <span className="border-r border-white/15" />
+              <span className="border-r border-white/15" />
+              <span />
+            </div>
+          )}
+
+          {/* Subtle Top Category & Live Pulse Indicator */}
+          {!pendingShot && (
+            <div className="pointer-events-none absolute inset-x-0 top-3.5 z-10 flex items-center justify-center gap-2">
+              <span className="rounded-md border border-white/20 bg-black/55 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-white backdrop-blur-md">
+                {activePreset.category}
+              </span>
+              {liveBadgePulse && (
+                <span className="rounded-md border border-amber-300/60 bg-amber-400/20 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-amber-200 backdrop-blur-md">
+                  LIVE
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Capture Flash */}
+          {captureFlash && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-white/55" />
+          )}
+
+          {/* Gesture Swipe-to-Style Live Preview Pill */}
+          {Math.abs(swipeDragX) > 12 && (
+            <div
+              data-testid="camera-swipe-overlay"
+              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+            >
+              <div
+                style={{ transform: `translateX(${swipeDragX * 0.25}px)` }}
+                className="flex items-center gap-2.5 rounded-full border border-white/30 bg-black/60 px-4 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-2xl"
+              >
+                <span className="text-[11px] text-white/60">{prevPreset.label}</span>
+                <span className="rounded-full bg-white/15 px-3 py-1">
+                  {Math.abs(swipeDragX) >= 36 ? incomingSwipePreset.label : activePreset.label}
+                </span>
+                <span className="text-[11px] text-white/60">{nextPreset.label}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Brief Style Settled Notification Pill */}
+          <AnimatePresence>
+            {filterBadgeVisible && swipeDragX === 0 && (
+              <motion.div
+                data-testid="camera-swipe-settled-badge"
+                initial={{ opacity: 0, scale: 0.92, y: -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94 }}
+                transition={{ duration: 0.15 }}
+                className="pointer-events-none absolute left-1/2 top-11 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/25 bg-black/60 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white backdrop-blur-xl"
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ background: activePreset.swatchGradient }}
+                />
+                <span>{activePreset.label}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Bottom Inside Viewfinder: Active Style Label, Pager Dots & Shutter */}
+          {!pendingShot && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-3.5 z-20 flex flex-col items-center gap-2.5">
+              {/* Active Style Pager */}
+              <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+                <div className="flex items-center gap-1.5 rounded-md border border-white/20 bg-black/60 px-2.5 py-1 backdrop-blur-md">
                   <button
                     type="button"
                     onClick={() => cycleFilterBySwipe(-1)}
-                    aria-label="Previous filter"
-                    className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/15 hover:text-white"
+                    aria-label="Previous style"
+                    className="flex h-4 w-4 cursor-pointer items-center justify-center text-white/75 hover:text-white"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </button>
                   <span
                     data-testid="camera-selected-filter-label"
-                    className="min-w-[64px] text-center text-[11px] font-semibold tracking-wide text-white"
+                    className="min-w-[78px] text-center font-mono text-[10.5px] font-semibold uppercase tracking-wider text-white"
                   >
                     {activePreset.label}
                   </span>
                   <button
                     type="button"
                     onClick={() => cycleFilterBySwipe(1)}
-                    aria-label="Next filter"
-                    className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/15 hover:text-white"
+                    aria-label="Next style"
+                    className="flex h-4 w-4 cursor-pointer items-center justify-center text-white/75 hover:text-white"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
-                  <span className="h-3 w-px bg-white/25" />
-                  <button
-                    type="button"
-                    onClick={() => setFilterStripOpen(false)}
-                    aria-label="Minimize filters"
-                    className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-white/80 hover:bg-white/15 hover:text-white"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
                 </div>
-              </motion.div>
-            ) : (
-              <motion.button
-                key="interactive-filter-minimized"
-                type="button"
-                initial={{ opacity: 0, scale: 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.92 }}
-                transition={{ duration: 0.14 }}
-                data-testid="camera-filter-toggle"
-                onClick={() => {
-                  triggerHaptic(6);
-                  setFilterStripOpen(true);
-                }}
-                aria-expanded={false}
-                className="pointer-events-auto inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-white/25 bg-black/55 px-3.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] backdrop-blur-2xl transition-colors hover:bg-black/75"
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0 rounded-full ring-1 ring-white/50"
-                  style={{ background: activePreset.swatchGradient }}
-                />
-                <span data-testid="camera-selected-filter-label">{activePreset.label}</span>
-              </motion.button>
-            )}
-          </AnimatePresence>
+
+                {/* iOS Style Dots */}
+                <div className="flex items-center gap-1.5">
+                  {PHOTO_FILTER_PRESETS.map((preset) => {
+                    const active = preset.id === filterPreset;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`camera-filter-${preset.id}`}
+                        onClick={() => {
+                          triggerHaptic(6);
+                          setFilterPreset(preset.id);
+                        }}
+                        aria-label={`Select ${preset.label} style`}
+                        aria-pressed={active}
+                        className={`cursor-pointer rounded-full transition-all ${
+                          active ? 'h-2 w-2 bg-white' : 'h-1.5 w-1.5 bg-white/40 hover:bg-white/70'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Shutter Button (Right at bottom of viewfinder like iOS 18 Camera Styles) */}
+              {stylesPadOpen && cameraActive && (
+                <button
+                  type="button"
+                  onClick={() => void handleCapture()}
+                  aria-label={instantSendMode ? 'Capture and send immediately' : 'Capture photo'}
+                  data-testid="camera-shutter-button"
+                  className="pointer-events-auto relative flex h-[64px] w-[64px] cursor-pointer items-center justify-center rounded-full border-[3.5px] border-white/80 bg-white text-[#09090B] shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-transform active:scale-90"
+                >
+                  <span className="h-[52px] w-[52px] rounded-full border-2 border-black/15 bg-white" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Saved Batch Thumbnails Strip (only if user keeps multiple shots) */}
+      {/* Saved Batch Thumbnails Strip (when Keep mode accumulates shots) */}
       {capturedList.length > 0 && !pendingShot && (
-        <div className="flex items-center gap-2 overflow-x-auto border-t border-white/10 bg-[#0D0D11] px-4 py-2">
+        <div className="theme-divider flex items-center gap-2 overflow-x-auto border-t px-4 py-2">
           {capturedList.map((shot) => (
-            <div key={shot.id} className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg">
+            <div key={shot.id} className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg">
               <img src={shot.previewUrl} alt={shot.name} className="h-full w-full object-cover" />
               <button
                 type="button"
                 onClick={() => handleRemoveCaptured(shot.id)}
                 aria-label={`Discard ${shot.name}`}
-                className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-white"
+                className="absolute right-0.5 top-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-black/75 text-white"
               >
                 <Trash2 className="h-2.5 w-2.5" />
               </button>
@@ -844,13 +821,13 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
         </div>
       )}
 
-      {/* Minimal Native Camera Bottom Control Bar */}
+      {/* Bottom Theme-Aware Control Deck */}
       {pendingShot ? (
-        <div className="pb-safe flex items-center justify-center gap-3 border-t border-white/10 bg-black px-5 py-4">
+        <div className="pb-safe flex items-center justify-center gap-3 px-5 py-4">
           <button
             type="button"
             onClick={handleRetake}
-            className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-full border border-white/25 px-5 text-sm font-medium text-white hover:bg-white/10"
+            className="theme-surface-alt inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-full border px-5 text-sm font-medium transition-opacity hover:opacity-85"
           >
             <RotateCcw className="h-4 w-4" />
             <span>Retake</span>
@@ -859,59 +836,185 @@ export const CameraCaptureView: React.FC<CameraCaptureViewProps> = ({
             type="button"
             disabled={applyingFilter}
             onClick={() => void handleKeepShot()}
-            className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-full bg-white px-6 text-sm font-semibold text-[#09090B] hover:bg-zinc-100 disabled:opacity-60"
+            className="theme-primary-btn inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-full px-6 text-sm font-semibold hover:opacity-90 disabled:opacity-60"
           >
             <Check className="h-4 w-4" />
             <span>{applyingFilter ? 'Styling...' : 'Keep photo'}</span>
           </button>
         </div>
-      ) : cameraActive ? (
-        <div className="pb-safe flex items-center justify-between border-t border-white/10 bg-black px-6 py-4">
+      ) : stylesPadOpen ? (
+        /* iOS Photographic Styles 2D Dot-Matrix Control Pad + Palette Slider */
+        <div className="pb-safe mx-auto flex w-full max-w-lg items-center justify-between gap-3 px-5 pb-4 pt-3">
+          {/* Left Circular Button: Switch Camera / Collapse */}
+          <div className="flex flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setStylesPadOpen(false)}
+              aria-label="Hide style pad"
+              data-testid="camera-effects-button"
+              className="theme-surface-alt flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition-transform active:scale-90"
+            >
+              <X className="h-4.5 w-4.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleSwitchCamera}
+              aria-label="Switch camera"
+              data-testid="camera-switch-facing"
+              className="theme-surface-alt flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border transition-transform active:scale-90"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Center: 2D Dot-Matrix Touch Pad + Palette Intensity Slider */}
+          <div className="flex flex-col items-center gap-2.5">
+            <div
+              ref={padRef}
+              data-testid="ios-style-pad"
+              role="application"
+              aria-label="Photographic style tone and color grid"
+              onPointerDown={(e) => {
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                updatePadFromPointer(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (e.buttons === 0) return;
+                updatePadFromPointer(e.clientX, e.clientY);
+              }}
+              style={{ touchAction: 'none' }}
+              className="relative h-[108px] w-[108px] cursor-crosshair overflow-hidden rounded-2xl border border-black/15 bg-gradient-to-br from-[#3A3532] via-[#262321] to-[#1A1817] p-2 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)] dark:border-white/15"
+            >
+              {/* Subtle style tint wash inside pad */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 opacity-35"
+                style={{ background: activePreset.swatchGradient }}
+              />
+
+              {/* 9x9 Architectural Dot Matrix */}
+              <div className="relative z-10 grid h-full w-full grid-cols-9 grid-rows-9 place-items-center">
+                {Array.from({ length: DOT_ROWS * DOT_COLS }).map((_, idx) => {
+                  const row = Math.floor(idx / DOT_COLS);
+                  const col = idx % DOT_COLS;
+                  const dist = Math.hypot(
+                    (col / (DOT_COLS - 1)) * 100 - padThumbLeftPct,
+                    (row / (DOT_ROWS - 1)) * 100 - padThumbTopPct,
+                  );
+                  const near = dist < 24;
+                  return (
+                    <span
+                      key={idx}
+                      className={`rounded-full transition-opacity ${
+                        near ? 'h-[3px] w-[3px] bg-white opacity-90' : 'h-[2px] w-[2px] bg-white/40'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Draggable White Optical Thumb */}
+              <span
+                aria-hidden="true"
+                style={{
+                  left: `calc(${padThumbLeftPct}% - 6px)`,
+                  top: `calc(${padThumbTopPct}% - 6px)`,
+                }}
+                className="pointer-events-none absolute z-20 h-3 w-3 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)] ring-2 ring-black/25"
+              />
+            </div>
+
+            {/* Palette Intensity Pill Slider */}
+            <div
+              ref={sliderRef}
+              data-testid="ios-palette-slider"
+              role="slider"
+              aria-label="Palette intensity"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={styleAdjustments.palette}
+              tabIndex={0}
+              onPointerDown={(e) => {
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                updatePaletteFromPointer(e.clientX);
+              }}
+              onPointerMove={(e) => {
+                if (e.buttons === 0) return;
+                updatePaletteFromPointer(e.clientX);
+              }}
+              style={{ touchAction: 'none' }}
+              className="relative flex h-4 w-[108px] cursor-ew-resize items-center rounded-full border border-black/15 bg-black/75 p-0.5 dark:border-white/20"
+            >
+              <div
+                aria-hidden="true"
+                className="h-full rounded-full opacity-80"
+                style={{
+                  width: `${styleAdjustments.palette}%`,
+                  background: activePreset.swatchGradient,
+                }}
+              />
+              <span
+                aria-hidden="true"
+                style={{ left: `calc(${styleAdjustments.palette}% - 6px)` }}
+                className="pointer-events-none absolute h-3.5 w-3.5 rounded-full bg-white shadow-sm ring-1 ring-black/20"
+              />
+            </div>
+          </div>
+
+          {/* Right Circular Button: Reset Style Adjustments */}
+          <button
+            type="button"
+            onClick={handleResetStyles}
+            disabled={!isStyleModified}
+            aria-label="Reset photographic style"
+            data-testid="camera-style-reset"
+            className="theme-surface-alt flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition-opacity hover:opacity-85 disabled:opacity-40"
+          >
+            <RotateCcw className="h-4.5 w-4.5" />
+          </button>
+        </div>
+      ) : (
+        /* Compact Theme-Aware Shutter Deck (when Styles Pad is minimized) */
+        <div className="pb-safe mx-auto flex w-full max-w-lg items-center justify-between px-6 py-4">
           <button
             type="button"
             onClick={handleSwitchCamera}
             aria-label="Switch camera"
             data-testid="camera-switch-facing"
-            className="inline-flex min-h-[44px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] backdrop-blur-xl hover:bg-white/18"
+            className="theme-surface-alt inline-flex min-h-[44px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-opacity hover:opacity-85"
           >
             <RefreshCw className="h-4 w-4" />
             <span>{facingMode === 'environment' ? 'Rear' : 'Front'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => void handleCapture()}
-            aria-label={instantSendMode ? 'Capture and send immediately' : 'Capture photo'}
-            data-testid="camera-shutter-button"
-            className="relative flex h-[68px] w-[68px] cursor-pointer items-center justify-center rounded-full border-4 border-white/50 bg-white text-[#09090B] shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-transform active:scale-90"
-          >
-            <span
-              className={`h-[52px] w-[52px] rounded-full border-2 ${
-                instantSendMode ? 'border-[#E54868] bg-[#F4607E]/15' : 'border-[#09090B]'
-              }`}
-            />
-          </button>
+          {cameraActive && (
+            <button
+              type="button"
+              onClick={() => void handleCapture()}
+              aria-label={instantSendMode ? 'Capture and send immediately' : 'Capture photo'}
+              data-testid="camera-shutter-button"
+              className="theme-primary-btn relative flex h-[66px] w-[66px] cursor-pointer items-center justify-center rounded-full border-4 border-current/25 shadow-lg transition-transform active:scale-90"
+            >
+              <span className="h-[50px] w-[50px] rounded-full border-2 border-current/30 bg-white dark:bg-[#09090B]" />
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => {
               triggerHaptic(6);
-              setFilterStripOpen((o) => !o);
+              setStylesPadOpen(true);
             }}
-            aria-label="Toggle filter effects"
-            aria-expanded={filterStripOpen}
+            aria-label="Open photographic styles"
+            aria-expanded={false}
             data-testid="camera-effects-button"
-            className={`inline-flex min-h-[44px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-medium backdrop-blur-xl transition-colors ${
-              filterStripOpen || filterPreset !== 'original'
-                ? 'border-amber-300/65 bg-amber-300/18 text-amber-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]'
-                : 'border-white/25 bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] hover:bg-white/18'
-            }`}
+            className="theme-surface-alt inline-flex min-h-[44px] min-w-[82px] cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-opacity hover:opacity-85"
           >
             <EffectsCirclesIcon className="h-4 w-4" />
-            <span>{filterPreset === 'original' ? 'Effects' : activePreset.label}</span>
+            <span>{filterPreset === 'original' ? 'Styles' : activePreset.label}</span>
           </button>
         </div>
-      ) : null}
+      )}
     </div>
   );
 };

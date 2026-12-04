@@ -16,6 +16,7 @@ export interface FloatingTabBarProps {
   unreadChatCount?: number;
   onSelectTab: (tab: AppTab) => void;
   onStartSend: () => void;
+  onStartCamera?: () => void;
   embedded?: boolean;
   layoutIdPrefix?: string;
   ariaLabel?: string;
@@ -39,6 +40,7 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
   unreadChatCount = 0,
   onSelectTab,
   onStartSend,
+  onStartCamera,
   embedded = false,
   layoutIdPrefix = 'ios-floating-dock',
   ariaLabel = 'Mobile navigation',
@@ -72,7 +74,7 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
   // Pointer hover specular sheen
   const sheenRawX = useMotionValue(140);
   const sheenX = useSpring(sheenRawX, { stiffness: 380, damping: 28 });
-  const sheenBg = useMotionTemplate`radial-gradient(125px circle at ${sheenX}px 50%, rgba(244,96,126,0.16), transparent 72%)`;
+  const sheenBg = useMotionTemplate`radial-gradient(125px circle at ${sheenX}px 50%, rgba(148,163,184,0.18), transparent 72%)`;
 
   // Magnetic pull for detached circular Send orb
   const orbRawX = useMotionValue(0);
@@ -276,7 +278,7 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
               initial={{ scale: 0.94, opacity: 0.6 }}
               animate={{ scale: 1.07, opacity: 1 }}
               transition={{ type: 'spring', stiffness: 520, damping: 26 }}
-              className="pointer-events-none absolute bottom-1 top-1 left-0 z-10 rounded-full border border-black/[0.08] bg-gradient-to-b from-white/95 via-white/60 to-white/35 shadow-[0_6px_18px_rgba(22,20,19,0.16),inset_0_1.5px_1px_rgba(255,255,255,0.95),inset_0_-1px_1px_rgba(0,0,0,0.04)] backdrop-blur-md backdrop-brightness-110 dark:border-white/[0.22] dark:from-white/[0.26] dark:via-white/[0.12] dark:to-white/[0.06] dark:shadow-[0_8px_22px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.35)]"
+              className="pointer-events-none absolute bottom-1 top-1 left-0 z-10 rounded-full border border-black/[0.08] bg-gradient-to-b from-white/95 via-white/60 to-white/35 shadow-[0_6px_18px_rgba(22,20,19,0.14),inset_0_1.5px_1px_rgba(255,255,255,0.95),inset_0_-1px_1px_rgba(0,0,0,0.04)] backdrop-blur-md backdrop-brightness-110 dark:border-white/[0.22] dark:from-white/[0.26] dark:via-white/[0.12] dark:to-white/[0.06] dark:shadow-[0_8px_22px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.35)]"
             />
           )}
 
@@ -308,14 +310,14 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
                 whileTap={reducedMotion ? undefined : { scale: 0.88 }}
                 transition={{ type: 'spring', stiffness: 620, damping: 24 }}
                 aria-current={isSelected ? 'page' : undefined}
-                className={`relative z-20 flex min-h-[44px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-full py-1 transition-colors select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83B52] dark:focus-visible:ring-[#F4607E] ${
+                className={`relative z-20 flex min-h-[44px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-full py-1 transition-colors select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] dark:focus-visible:ring-white/60 ${
                   embedded
                     ? 'min-w-[46px] px-1.5 sm:min-w-[58px] sm:px-2'
                     : 'min-w-[46px] px-1.5 sm:min-w-[74px] sm:px-3'
                 } ${
                   visuallyActive
-                    ? 'text-[#B83B52] dark:text-[#F4607E]'
-                    : 'text-[#524D48] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]'
+                    ? 'text-[#0F172A] dark:text-[#F8FAFC]'
+                    : 'text-[#64748B] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC]'
                 }`}
               >
                 {!isScrubbing && isSelected && (
@@ -326,7 +328,7 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
                         ? { duration: 0.01 }
                         : { type: 'spring', stiffness: 520, damping: 29, mass: 0.78 }
                     }
-                    className="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-b from-black/[0.045] to-black/[0.075] shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] dark:from-white/[0.15] dark:to-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                    className="pointer-events-none absolute inset-0 rounded-full border border-black/[0.06] bg-white/95 shadow-[0_2px_10px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,1)] dark:border-white/[0.14] dark:bg-white/[0.14] dark:shadow-[0_2px_10px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)]"
                   />
                 )}
 
@@ -337,26 +339,30 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
                     reducedMotion
                       ? undefined
                       : isScrubHovered
-                        ? { scale: 1.22, y: -3 }
+                        ? { scale: 1.2, y: -2 }
                         : !isScrubbing && isSelected
-                          ? { scale: [1, 1.24, 0.94, 1.04, 1], y: [0, -2, 0.5, 0] }
+                          ? { scale: [1, 1.18, 0.96, 1.02, 1], y: [0, -1.5, 0] }
                           : { scale: 1, y: 0 }
                   }
                   transition={
                     isScrubHovered
                       ? { type: 'spring', stiffness: 520, damping: 22 }
-                      : { type: 'tween', duration: 0.38, ease: [0.22, 1, 0.36, 1] }
+                      : { type: 'tween', duration: 0.34, ease: [0.22, 1, 0.36, 1] }
                   }
                 >
-                  <Icon className="h-[18px] w-[18px]" strokeWidth={visuallyActive ? 2.35 : 1.9} />
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={visuallyActive ? 2.3 : 1.75} />
                   {badgeCount > 0 && (
-                    <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#B83B52] px-1 font-mono text-[10px] font-semibold tabular-nums text-white shadow-xs dark:bg-[#F4607E] dark:text-[#09090B]">
+                    <span className="theme-primary-btn absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold tabular-nums shadow-xs">
                       {badgeCount > 9 ? '9+' : badgeCount}
                     </span>
                   )}
                 </motion.div>
 
-                <span className="relative z-10 mt-0.5 whitespace-nowrap text-[9.5px] font-semibold tracking-tight leading-none sm:text-[10px]">
+                <span
+                  className={`relative z-10 mt-0.5 whitespace-nowrap text-[9.5px] tracking-tight leading-none sm:text-[10px] ${
+                    visuallyActive ? 'font-semibold' : 'font-medium'
+                  }`}
+                >
                   {item.label}
                 </span>
               </motion.button>
@@ -370,7 +376,11 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
           type="button"
           onClick={() => {
             triggerHaptic(14);
-            onStartSend();
+            if (onStartCamera) {
+              onStartCamera();
+            } else {
+              onStartSend();
+            }
           }}
           onPointerMove={handleOrbMove}
           onPointerLeave={resetOrb}
@@ -379,9 +389,9 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
           whileTap={reducedMotion ? undefined : { scale: 0.86 }}
           transition={{ type: 'spring', stiffness: 580, damping: 20 }}
           style={reducedMotion ? undefined : { x: orbX, y: orbY, willChange: 'transform' }}
-          aria-label="Send Photos"
+          aria-label="Open Camera"
           data-testid={embedded ? undefined : 'floating-send-orb'}
-          className={`theme-primary-btn flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/25 shadow-[0_14px_34px_-8px_rgba(22,20,19,0.38),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-2xl transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83B52] dark:border-white/[0.2] dark:shadow-[0_14px_34px_-8px_rgba(0,0,0,0.75)] ${
+          className={`theme-primary-btn flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/25 shadow-[0_14px_34px_-8px_rgba(22,20,19,0.38),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-2xl transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] dark:border-white/[0.2] dark:shadow-[0_14px_34px_-8px_rgba(0,0,0,0.75)] dark:focus-visible:ring-white ${
             embedded ? 'h-[48px] w-[48px] sm:h-[52px] sm:w-[52px]' : 'h-[52px] w-[52px] sm:h-[56px] sm:w-[56px]'
           }`}
         >

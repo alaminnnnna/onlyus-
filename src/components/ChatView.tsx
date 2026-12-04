@@ -1,15 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowUp,
   Camera,
   Check,
   Copy,
-  Heart,
   ImagePlus,
+  Lock,
   Reply,
-  Send,
   Smile,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +24,7 @@ import { decryptTextWithRoomKey, encryptTextWithRoomKey } from '../lib/crypto';
 import { triggerHaptic } from '../lib/haptics';
 import { formatRelativeTime } from '../lib/validation';
 import type { ChatMessageRecord } from '../types';
+import { BlurFadeText } from './reactbits/BlurFadeText';
 
 interface ChatViewProps {
   currentUserId: string;
@@ -45,7 +45,7 @@ interface ChatViewProps {
 
 const QUICK_EMOJIS = ['❤️', '🥰', '😂', '🥹', '✨', '🔥', '😘', '📸', '🫶', '🌙'];
 const REACTION_EMOJIS = ['❤️', '😂', '🥹', '🔥', '🫶'];
-const STARTER_PROMPTS = ['Hey there ❤️', 'Miss you', 'Sending a snap 📸', 'How’s your day? ✨'];
+const STARTER_PROMPTS = ['Hey there', 'Miss you', 'Sending a photo', 'How’s your day?'];
 
 function formatDayLabel(iso: string): string {
   const date = new Date(iso);
@@ -315,7 +315,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       data-testid="chat-fullpage-view"
       className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden"
     >
-      {/* Full-Width Messages Feed (continuous glass backdrop behind floating composer & dock) */}
+      {/* Full-Width Messages Feed (clean breathing room above floating composer & dock) */}
       <div
         ref={feedRef}
         onScroll={handleScroll}
@@ -326,30 +326,36 @@ export const ChatView: React.FC<ChatViewProps> = ({
           }
         }}
         className={`relative flex-1 overflow-y-auto px-4 pt-5 transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-6 ${
-          dockHidden ? 'pb-24 md:pb-24' : 'pb-[148px] md:pb-24'
+          dockHidden ? 'pb-24 md:pb-24' : 'pb-[152px] md:pb-24'
         }`}
       >
         {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-4xl flex-col items-center justify-center px-4 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-3xl border border-[#B83B52]/20 bg-[#B83B52]/[0.07] text-[#B83B52] dark:border-[#F4607E]/25 dark:bg-[#F4607E]/[0.12] dark:text-[#F4607E]">
-              <Sparkles className="h-6 w-6" />
+          <div className="mx-auto flex h-full max-w-md flex-col items-center justify-center px-4 text-center">
+            <div className="theme-surface-alt theme-muted-text flex h-11 w-11 items-center justify-center rounded-xl border">
+              <Lock className="h-4 w-4" />
             </div>
-            <p className="mt-4 font-display text-xl font-semibold text-[#161413] dark:text-[#F5F5F7]">
-              Say hi to {partnerName}
-            </p>
-            <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[#66615C] dark:text-[#9898A2]">
-              Every message encrypts inside your browser before traveling live to your partner.
+            <BlurFadeText
+              as="p"
+              className="mt-4 font-display text-xl font-semibold tracking-tight"
+            >
+              Private thread with {partnerName}
+            </BlurFadeText>
+            <p className="theme-muted-text mt-1.5 text-xs leading-relaxed">
+              Messages encrypt inside your browser before traveling live to your partner.
             </p>
 
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <div className="theme-divider mt-7 flex w-full max-w-xs flex-col divide-y border-y">
               {STARTER_PROMPTS.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
                   onClick={() => void sendRawText(prompt)}
-                  className="cursor-pointer rounded-full border border-[#E9E6E1] bg-white px-3.5 py-2 text-xs font-medium text-[#161413] shadow-2xs transition-transform active:scale-95 hover:border-[#B83B52]/40 hover:bg-[#FAF9F7] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:border-[#F4607E]/40"
+                  className="flex min-h-[42px] cursor-pointer items-center justify-between px-1 text-left text-xs font-medium text-[#161413] transition-opacity hover:opacity-70 dark:text-[#F5F5F7]"
                 >
-                  {prompt}
+                  <span>{prompt}</span>
+                  <span aria-hidden="true" className="theme-muted-text text-xs">
+                    Send
+                  </span>
                 </button>
               ))}
             </div>
@@ -375,7 +381,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <React.Fragment key={msg.id}>
                     {showDayDivider && (
                       <div className="my-4 flex items-center justify-center">
-                        <span className="rounded-full border border-[#E9E6E1] bg-white/90 px-3 py-0.5 font-mono text-[10px] font-medium text-[#66615C] dark:border-white/[0.08] dark:bg-[#19191F] dark:text-[#9898A2]">
+                        <span className="theme-muted-text font-mono text-[11px] font-medium">
                           {dayLabel}
                         </span>
                       </div>
@@ -403,17 +409,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           }}
                           onDoubleClick={() => setReaction(msg.id, '❤️')}
                           className={`relative cursor-pointer select-text break-words px-4 py-2.5 text-left text-[14.5px] leading-relaxed shadow-2xs ${bubbleCorners} ${
-                            isMine
-                              ? 'theme-bubble-mine'
-                              : 'theme-bubble-partner border'
+                            isMine ? 'theme-bubble-mine' : 'theme-bubble-partner border'
                           }`}
                         >
                           {decoded.replyTo && (
                             <span
-                              className={`mb-1.5 block rounded-lg border-l-2 px-2.5 py-1 text-xs ${
+                              className={`mb-1.5 block rounded-lg border px-2.5 py-1 text-xs ${
                                 isMine
-                                  ? 'border-white/50 bg-white/10 text-white/85 dark:border-[#09090B]/40 dark:bg-black/10 dark:text-[#09090B]/80'
-                                  : 'border-[#B83B52] bg-[#FAF9F7] text-[#66615C] dark:border-[#F4607E] dark:bg-white/[0.06] dark:text-[#B4B4BE]'
+                                  ? 'border-white/20 bg-white/10 text-white/90 dark:border-black/15 dark:bg-black/10 dark:text-[#09090B]/85'
+                                  : 'theme-surface-alt theme-muted-text'
                               }`}
                             >
                               <span className="block font-semibold">{decoded.replyTo.senderName}</span>
@@ -430,17 +434,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               transition={{ type: 'spring', stiffness: 520, damping: 20 }}
                               className={`absolute -bottom-2 ${
                                 isMine ? 'left-2' : 'right-2'
-                              } inline-flex items-center justify-center rounded-full border border-[#E9E6E1] bg-white px-1.5 py-0.5 text-[10px] shadow-xs dark:border-white/[0.12] dark:bg-[#22222C]`}
+                              } inline-flex items-center justify-center rounded-full border border-black/[0.08] bg-white px-1.5 py-0.5 text-[10px] shadow-xs dark:border-white/[0.14] dark:bg-[#22222C]`}
                             >
                               {reaction}
                             </motion.span>
                           )}
                         </button>
 
-                        {/* Hover / Tap Quick Actions Pill (stacked cleanly below bubble) */}
+                        {/* Hover / Tap Quick Actions */}
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className={`shrink-0 items-center gap-0.5 rounded-full border border-[#E9E6E1] bg-white/95 p-0.5 shadow-sm backdrop-blur-md dark:border-white/[0.1] dark:bg-[#19191F] ${
+                          className={`theme-surface shrink-0 items-center gap-0.5 rounded-full border p-0.5 shadow-sm ${
                             showActions ? 'inline-flex' : 'hidden group-hover:inline-flex'
                           }`}
                         >
@@ -451,13 +455,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               onClick={() => setReaction(msg.id, emoji)}
                               aria-label={`React with ${emoji}`}
                               className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-xs transition-transform hover:scale-125 ${
-                                reaction === emoji ? 'bg-[#B83B52]/12 dark:bg-[#F4607E]/20' : ''
+                                reaction === emoji ? 'bg-black/10 dark:bg-white/15' : ''
                               }`}
                             >
                               {emoji}
                             </button>
                           ))}
-                          <span className="mx-0.5 h-3.5 w-px bg-[#E9E6E1] dark:bg-white/[0.1]" />
+                          <span className="mx-0.5 h-3.5 w-px bg-black/10 dark:bg-white/15" />
                           <button
                             type="button"
                             onClick={() => {
@@ -471,7 +475,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               textareaRef.current?.focus();
                             }}
                             aria-label="Reply to message"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#76706A] transition-colors hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
+                            className="theme-muted-text flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7]"
                           >
                             <Reply className="h-3 w-3" />
                           </button>
@@ -479,7 +483,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             type="button"
                             onClick={() => void handleCopyMessage(msg.id, decoded.text)}
                             aria-label="Copy message"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#76706A] transition-colors hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
+                            className="theme-muted-text flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7]"
                           >
                             {copiedMsgId === msg.id ? (
                               <Check className="h-3 w-3 text-emerald-500" />
@@ -492,7 +496,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               type="button"
                               onClick={() => void handleDelete(msg.id)}
                               aria-label="Delete message"
-                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#76706A] transition-colors hover:text-red-500"
+                              className="theme-muted-text flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-colors hover:text-red-500"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -502,7 +506,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                       {isGroupEnd && (
                         <span
-                          className={`px-1 text-[10px] text-[#8A847E] dark:text-[#8E8E98] ${
+                          className={`theme-muted-text px-1 text-[10px] ${
                             reaction ? 'mt-2.5' : 'mt-1'
                           }`}
                         >
@@ -525,10 +529,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   transition={{ duration: 0.18 }}
                   className="mt-2 flex items-center gap-2"
                 >
-                  <div className="inline-flex items-center gap-1 rounded-2xl border border-[#E9E6E1] bg-white px-3.5 py-2.5 shadow-2xs dark:border-white/[0.09] dark:bg-[#191921]">
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#B83B52] [animation-delay:0ms] dark:bg-[#F4607E]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#B83B52] [animation-delay:140ms] dark:bg-[#F4607E]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#B83B52] [animation-delay:280ms] dark:bg-[#F4607E]" />
+                  <div className="theme-surface inline-flex items-center gap-1 rounded-2xl border px-3.5 py-2.5">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-current [animation-delay:0ms]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-current [animation-delay:140ms]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-current [animation-delay:280ms]" />
                   </div>
                 </motion.div>
               )}
@@ -547,7 +551,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               exit={{ opacity: 0, y: 8, scale: 0.9 }}
               onClick={() => listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
               aria-label="Scroll to latest messages"
-              className="sticky bottom-2 left-1/2 flex h-9 w-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[#E9E6E1] bg-white/95 text-[#161413] shadow-md backdrop-blur-md dark:border-white/[0.12] dark:bg-[#1E1E26] dark:text-[#F5F5F7]"
+              className="theme-surface sticky bottom-2 left-1/2 flex h-9 w-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border shadow-md"
             >
               <ArrowDown className="h-4 w-4" />
             </motion.button>
@@ -555,13 +559,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* Floating Optical Glass Composer Stack (glides smoothly above floating dock on mobile) */}
+      {/* Floating Optical Glass Composer Stack (clear 16px separation above floating dock on mobile) */}
       <div
         className={`pointer-events-none fixed inset-x-0 bottom-0 z-20 px-2.5 transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-6 ${
-          dockHidden ? 'pb-3 md:pb-4' : 'pb-[74px] md:pb-4'
+          dockHidden ? 'pb-3 md:pb-4' : 'pb-[80px] md:pb-4'
         }`}
       >
-        {/* Quote-Reply Preview Pill */}
+        {/* Quote-Reply Preview */}
         <AnimatePresence>
           {replyTarget && (
             <motion.div
@@ -570,11 +574,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
               exit={{ height: 0, opacity: 0, y: 6 }}
               transition={{ duration: 0.16 }}
               data-testid="chat-reply-banner"
-              className="pointer-events-auto mx-auto mb-2 w-full max-w-4xl overflow-hidden rounded-2xl border px-3.5 py-2 liquid-dock-shell"
+              className="liquid-dock-shell pointer-events-auto mx-auto mb-2 w-full max-w-4xl overflow-hidden rounded-2xl border px-3.5 py-2"
             >
               <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 border-l-2 border-[#B83B52] pl-2.5 dark:border-[#F4607E]">
-                  <p className="text-[11px] font-semibold text-[#B83B52] dark:text-[#F4607E]">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold">
                     Replying to {replyTarget.senderName}
                   </p>
                   <p className="theme-muted-text truncate text-xs">
@@ -594,7 +598,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Expandable Quick Emoji Pill */}
+        {/* Expandable Quick Emoji Strip */}
         <AnimatePresence>
           {showEmojis && (
             <motion.div
@@ -602,7 +606,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               animate={{ height: 'auto', opacity: 1, y: 0 }}
               exit={{ height: 0, opacity: 0, y: 6 }}
               transition={{ duration: 0.16 }}
-              className="pointer-events-auto mx-auto mb-2 w-full max-w-4xl overflow-hidden rounded-2xl border px-2 py-1.5 liquid-dock-shell sm:px-3 sm:py-2"
+              className="liquid-dock-shell pointer-events-auto mx-auto mb-2 w-full max-w-4xl overflow-hidden rounded-2xl border px-2 py-1.5 sm:px-3 sm:py-2"
             >
               <div className="flex items-center justify-between gap-0.5 sm:gap-1">
                 {QUICK_EMOJIS.map((emoji) => (
@@ -625,10 +629,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Floating Liquid-Glass Composer Capsule */}
+        {/* Floating Monochrome Composer Capsule */}
         <form
           onSubmit={handleSend}
-          className="liquid-dock-shell pointer-events-auto relative mx-auto w-full max-w-4xl rounded-[28px] border px-2 py-1.5 sm:px-3 sm:py-2"
+          className="liquid-dock-shell pointer-events-auto relative mx-auto w-full max-w-4xl rounded-[26px] border px-2 py-1.5 sm:px-3 sm:py-2"
         >
           <div className="flex w-full items-end gap-1 sm:gap-1.5">
             <button
@@ -638,9 +642,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 onOpenCamera();
               }}
               aria-label="Open camera for instant snap"
-              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#B83B52] transition-colors hover:bg-[#B83B52]/10 dark:text-[#F4607E] dark:hover:bg-[#F4607E]/15"
+              className="theme-muted-text flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/5 hover:text-[#161413] dark:hover:bg-white/10 dark:hover:text-[#F5F5F7]"
             >
-              <Camera className="h-5 w-5" />
+              <Camera className="h-[19px] w-[19px]" />
             </button>
 
             {onOpenSendPhotos && (
@@ -651,9 +655,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   onOpenSendPhotos();
                 }}
                 aria-label="Send photos from device"
-                className="hidden h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#66615C] transition-colors hover:bg-black/5 hover:text-[#161413] dark:text-[#9898A2] dark:hover:bg-white/10 dark:hover:text-[#F5F5F7] sm:flex"
+                className="theme-muted-text hidden h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/5 hover:text-[#161413] dark:hover:bg-white/10 dark:hover:text-[#F5F5F7] sm:flex"
               >
-                <ImagePlus className="h-5 w-5" />
+                <ImagePlus className="h-[19px] w-[19px]" />
               </button>
             )}
 
@@ -665,13 +669,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 setShowEmojis((v) => !v);
               }}
               aria-label="Toggle quick emojis"
-              className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+              className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
                 showEmojis
-                  ? 'bg-[#B83B52]/12 text-[#B83B52] dark:bg-[#F4607E]/18 dark:text-[#F4607E]'
-                  : 'text-[#66615C] hover:bg-black/5 hover:text-[#161413] dark:text-[#9898A2] dark:hover:bg-white/10 dark:hover:text-[#F5F5F7]'
+                  ? 'bg-black/[0.08] text-[#161413] dark:bg-white/[0.16] dark:text-[#F5F5F7]'
+                  : 'theme-muted-text hover:bg-black/5 hover:text-[#161413] dark:hover:bg-white/10 dark:hover:text-[#F5F5F7]'
               }`}
             >
-              <Smile className="h-5 w-5" />
+              <Smile className="h-[19px] w-[19px]" />
             </button>
 
             <textarea
@@ -695,7 +699,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               placeholder={`Message ${partnerName}...`}
               aria-label="Write an encrypted message"
               data-testid="chat-message-input"
-              className={`theme-composer-input max-h-28 min-h-[40px] flex-1 resize-none rounded-2xl border px-3.5 py-2 text-sm leading-[1.35] outline-none transition-colors focus:border-[#B83B52] dark:focus:border-[#F4607E] ${
+              className={`theme-composer-input max-h-28 min-h-[38px] flex-1 resize-none rounded-2xl border px-3.5 py-2 text-sm leading-[1.35] outline-none transition-colors focus:border-[#161413]/40 dark:focus:border-white/40 ${
                 composerScrollable ? 'overflow-y-auto' : 'overflow-hidden'
               }`}
             />
@@ -708,9 +712,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
               transition={{ type: 'spring', stiffness: 520, damping: 24 }}
               aria-label="Send message"
               data-testid="chat-send-button"
-              className="theme-accent-bg flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full shadow-xs transition-opacity hover:opacity-90 disabled:opacity-35"
+              className="theme-primary-btn flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full shadow-xs transition-opacity hover:opacity-90 disabled:opacity-25"
             >
-              {text.trim() ? <Send className="h-4 w-4" /> : <Heart className="h-4 w-4" />}
+              <ArrowUp className="h-4 w-4" strokeWidth={2.4} />
             </motion.button>
           </div>
         </form>

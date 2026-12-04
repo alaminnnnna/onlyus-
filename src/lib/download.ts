@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import type { PhotoRecord } from '../types';
 import { api } from './api';
 import { decryptBytesWithRoomKey } from './crypto';
+import { unpackLivePhotoContainer } from './livePhoto';
 import { sanitizeFilename } from './validation';
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -16,6 +17,26 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }, 1000);
+}
+
+export async function decryptLivePhotoMedia(
+  photo: PhotoRecord,
+  roomKey: CryptoKey,
+  signal?: AbortSignal,
+): Promise<{ stillBlob: Blob; motionFrames: string[] | null }> {
+  const meta = JSON.parse(photo.encryption_metadata) as {
+    alg: string;
+    iv: string;
+    thumbIv?: string | null;
+  };
+  const cipher = await api.fetchEncryptedBlob(photo.id, false, signal);
+  const plain = await decryptBytesWithRoomKey(roomKey, cipher, meta.iv);
+  const { stillBytes, motionFrames } = unpackLivePhotoContainer(plain);
+  const cleanBuffer = stillBytes.slice().buffer;
+  return {
+    stillBlob: new Blob([cleanBuffer], { type: photo.mime_type || 'image/jpeg' }),
+    motionFrames,
+  };
 }
 
 export async function decryptPhotoToBlob(
@@ -39,7 +60,9 @@ export async function decryptPhotoToBlob(
 
   const cipher = await api.fetchEncryptedBlob(photo.id, downloadIntent, signal);
   const plain = await decryptBytesWithRoomKey(roomKey, cipher, meta.iv);
-  return new Blob([plain], { type: photo.mime_type || 'image/jpeg' });
+  const { stillBytes } = unpackLivePhotoContainer(plain);
+  const cleanBuffer = stillBytes.slice().buffer;
+  return new Blob([cleanBuffer], { type: photo.mime_type || 'image/jpeg' });
 }
 
 export async function downloadSinglePhoto(photo: PhotoRecord, roomKey: CryptoKey): Promise<void> {

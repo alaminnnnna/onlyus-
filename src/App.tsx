@@ -24,7 +24,13 @@ import {
   unwrapRoomKey,
 } from './lib/crypto';
 import { RealtimeClient } from './lib/realtime';
+import {
+  type CameraPreferences,
+  readCameraPreferences,
+  writeCameraPreferences,
+} from './lib/cameraSettings';
 import { type LiveBatchStatus, LiveCameraBatchQueue } from './lib/liveCameraQueue';
+import { packLivePhotoContainer } from './lib/livePhoto';
 import {
   buildBrowserNotificationPayload,
   type BrowserNotificationPermission,
@@ -39,7 +45,7 @@ import {
   resolveInitialTheme,
   THEME_PRESET_STORAGE_KEY,
 } from './lib/theme';
-import { parseUnpairedRoute } from './lib/validation';
+import { MAX_BATCH_FILES, parseUnpairedRoute, validatePhotoFile } from './lib/validation';
 import type {
   ActiveWorkflow,
   AppTab,
@@ -112,6 +118,8 @@ export default function App() {
     }
   });
 
+  const [cameraPrefs, setCameraPrefs] = useState<CameraPreferences>(() => readCameraPreferences());
+  const directPickerInputRef = useRef<HTMLInputElement>(null);
   const realtimeRef = useRef<RealtimeClient | null>(null);
   const liveCameraQueueRef = useRef<LiveCameraBatchQueue<SelectedPhotoDraft> | null>(null);
   const [liveCameraStatus, setLiveCameraStatus] = useState<LiveBatchStatus>({
@@ -127,6 +135,7 @@ export default function App() {
   const activeWorkflowRef = useRef<ActiveWorkflow>(activeWorkflow);
   const prevRoomStatusRef = useRef<string | null>(null);
   const typingClearTimerRef = useRef<number | null>(null);
+
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -195,6 +204,59 @@ export default function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const handleUpdateCameraPrefs = useCallback((next: CameraPreferences) => {
+    setCameraPrefs(next);
+    writeCameraPreferences(next);
+  }, []);
+
+  const handleDirectPickerFiles = useCallback(
+    (fileList: FileList | null) => {
+      if (!fileList || fileList.length === 0) return;
+      const incoming = Array.from(fileList);
+      const validDrafts: SelectedPhotoDraft[] = [];
+      let skipped = 0;
+
+      for (const file of incoming.slice(0, MAX_BATCH_FILES)) {
+        const check = validatePhotoFile({ name: file.name, type: file.type, size: file.size });
+        if (!check.valid) {
+          skipped += 1;
+          continue;
+        }
+        validDrafts.push({
+          id: crypto.randomUUID(),
+          file,
+          previewUrl: URL.createObjectURL(file),
+          name: check.safeName,
+          size: file.size,
+          mimeType: check.normalizedMime,
+          isHeic: check.isHeic,
+          source: 'picker',
+        });
+      }
+
+      if (skipped > 0) {
+        addToast(`${skipped} unsupported or oversized file${skipped === 1 ? '' : 's'} skipped.`, 'error');
+      }
+      if (validDrafts.length > 0) {
+        setDrafts((prev) => [...prev, ...validDrafts].slice(0, MAX_BATCH_FILES));
+        setActiveWorkflow('send');
+      }
+    },
+    [addToast],
+  );
+
+  const handleOpenSendDirectPicker = useCallback(() => {
+    if (drafts.length > 0) {
+      setActiveWorkflow('send');
+      return;
+    }
+    if (directPickerInputRef.current) {
+      directPickerInputRef.current.click();
+    } else {
+      setActiveWorkflow('send');
+    }
+  }, [drafts.length]);
 
   const handleRequestNotifications = useCallback(async () => {
     const result = await requestBrowserNotificationPermission();
@@ -755,10 +817,9 @@ export default function App() {
       uploadItem: async (transferId, draft, sortOrder) => {
         const controller = new AbortController();
         const prepared = await preparePhotoForUpload(draft.file, false);
-        const photoEnc = await encryptBytesWithRoomKey(
-          roomKey,
-          await prepared.uploadBlob.arrayBuffer(),
-        );
+        const stillBytes = new Uint8Array(await prepared.uploadBlob.arrayBuffer());
+        const framedBytes = packLivePhotoContainer(stillBytes, draft.liveMotionFrames);
+        const photoEnc = await encryptBytesWithRoomKey(roomKey, framedBytes);
         let thumbEnc: { ciphertext: Uint8Array; ivB64: string } | null = null;
         if (prepared.thumbBlob) {
           thumbEnc = await encryptBytesWithRoomKey(
@@ -910,6 +971,19 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <input
+        ref={directPickerInputRef}
+        type="file"
+        multiple
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
+        aria-label="Direct photo picker"
+        data-testid="direct-send-file-input"
+        className="hidden"
+        onChange={(e) => {
+          handleDirectPickerFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
       <AppLayout
       activeTab={activeTab}
       activeWorkflow={activeWorkflow}
@@ -935,7 +1009,8 @@ export default function App() {
           setActiveTransferFilter(null);
         }
       }}
-      onStartSend={() => setActiveWorkflow('send')}
+      onStartSend={handleOpenSendDirectPicker}
+      onStartCamera={() => setActiveWorkflow('camera')}
     >
       {activeWorkflow === 'send' ? (
         <SendPhotosView
@@ -955,6 +1030,13 @@ export default function App() {
         />
       ) : activeWorkflow === 'camera' ? (
         <CameraCaptureView
+          cameraPrefs={cameraPrefs}
+          onToggleLivePhoto={() =>
+            handleUpdateCameraPrefs({
+              ...cameraPrefs,
+              livePhotoMotion: !cameraPrefs.livePhotoMotion,
+            })
+          }
           liveBatchStatus={liveCameraStatus}
           onInstantSendPhoto={handleInstantSendPhoto}
           onFlushLiveBatch={handleFlushLiveCameraBatch}
@@ -972,7 +1054,7 @@ export default function App() {
           roomKey={roomKey}
           recentTransfers={transfers}
           recentPhotos={photos}
-          onOpenSend={() => setActiveWorkflow('send')}
+          onOpenSend={handleOpenSendDirectPicker}
           onOpenCamera={() => setActiveWorkflow('camera')}
           onOpenGallery={() => {
             setActiveTransferFilter(null);
@@ -1017,7 +1099,7 @@ export default function App() {
             setMessages((prev) => prev.filter((m) => m.id !== messageId))
           }
           onOpenCamera={() => setActiveWorkflow('camera')}
-          onOpenSendPhotos={() => setActiveWorkflow('send')}
+          onOpenSendPhotos={handleOpenSendDirectPicker}
           onToast={addToast}
         />
       ) : activeTab === 'inbox' ? (
@@ -1044,9 +1126,11 @@ export default function App() {
         <SettingsView
           snapshot={snapshot}
           themeId={themeId}
+          cameraPrefs={cameraPrefs}
           notificationPermission={notificationPermission}
           onRequestNotifications={handleRequestNotifications}
           onSelectTheme={setThemeId}
+          onUpdateCameraPrefs={handleUpdateCameraPrefs}
           onProfileUpdated={setSnapshot}
           onLockRoom={() => {
             setRoomUnlocked(false);

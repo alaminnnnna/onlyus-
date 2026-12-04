@@ -25,15 +25,13 @@ export const PartnerPairAvatar: React.FC<PartnerPairAvatarProps> = ({
   return (
     <div className="inline-flex shrink-0 items-center" aria-hidden="true">
       <span
-        className={`flex ${dim} items-center justify-center rounded-full border-2 border-[#FAF9F7] bg-[#F3F0EC] font-display font-semibold text-[#161413] dark:border-[#121216] dark:bg-[#1F1F26] dark:text-[#F5F5F7]`}
+        className={`flex ${dim} items-center justify-center rounded-full border-2 border-[#FAF9F7] bg-[#EFECE7] font-display font-semibold text-[#161413] dark:border-[#121216] dark:bg-[#1F1F26] dark:text-[#F5F5F7]`}
       >
         {initialFor(userName)}
       </span>
       <span
-        className={`${overlap} flex ${dim} items-center justify-center rounded-full border-2 border-[#FAF9F7] font-display font-semibold transition-colors dark:border-[#121216] ${
-          partnerOnline
-            ? 'bg-[#B83B52] text-white dark:bg-[#F4607E] dark:text-[#09090B]'
-            : 'bg-[#161413] text-[#FAF9F7] dark:bg-[#F5F5F7] dark:text-[#09090B]'
+        className={`${overlap} relative flex ${dim} items-center justify-center rounded-full border-2 border-[#FAF9F7] bg-[#161413] font-display font-semibold text-[#FAF9F7] transition-colors dark:border-[#121216] dark:bg-[#F5F5F7] dark:text-[#09090B] ${
+          partnerOnline ? 'ring-2 ring-emerald-500/75 dark:ring-emerald-400/75' : ''
         }`}
       >
         {initialFor(partnerName)}

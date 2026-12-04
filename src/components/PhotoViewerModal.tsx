@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, Heart, Maximize2, Minimize2, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
-import { decryptPhotoToBlob, triggerBlobDownload } from '../lib/download';
+import { decryptLivePhotoMedia, decryptPhotoToBlob, triggerBlobDownload } from '../lib/download';
 import { triggerHaptic } from '../lib/haptics';
 import type { PhotoRecord } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -34,6 +34,9 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
   });
   const [zoomOriginal, setZoomOriginal] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [motionFrames, setMotionFrames] = useState<string[] | null>(null);
+  const [isPlayingLive, setIsPlayingLive] = useState(false);
+  const [liveFrameIndex, setLiveFrameIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -41,9 +44,41 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
 
   const touchStartX = useRef<number | null>(null);
   const viewedOneTimeIds = useRef<Set<string>>(new Set());
+  const liveLoopTimerRef = useRef<number | null>(null);
+  const liveHoldTimerRef = useRef<number | null>(null);
 
   const photo = photos[index] ?? initialPhoto;
   const canDownload = Boolean(photo.allow_download || photo.sender_id === currentUserId);
+
+  const stopLivePlayback = () => {
+    if (liveLoopTimerRef.current !== null) {
+      clearInterval(liveLoopTimerRef.current);
+      liveLoopTimerRef.current = null;
+    }
+    setIsPlayingLive(false);
+    setLiveFrameIndex(0);
+  };
+
+  const playLiveMotionClip = (frames: string[], holdIndefinite = false) => {
+    if (!frames || frames.length < 2) return;
+    stopLivePlayback();
+    triggerHaptic(8);
+    setIsPlayingLive(true);
+    let idx = 0;
+    setLiveFrameIndex(0);
+    liveLoopTimerRef.current = window.setInterval(() => {
+      idx += 1;
+      if (idx >= frames.length) {
+        if (holdIndefinite) {
+          idx = 0;
+        } else {
+          stopLivePlayback();
+          return;
+        }
+      }
+      setLiveFrameIndex(idx);
+    }, 95);
+  };
 
   useEffect(() => {
     if (!roomKey || !photo) return;
@@ -51,17 +86,24 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     let createdUrl: string | null = null;
     const ctrl = new AbortController();
 
+    stopLivePlayback();
     setLoading(true);
     setError(null);
     setImageUrl(null);
+    setMotionFrames(null);
     setZoomOriginal(false);
 
-    decryptPhotoToBlob(photo, roomKey, false, false, ctrl.signal)
-      .then((blob) => {
+    decryptLivePhotoMedia(photo, roomKey, ctrl.signal)
+      .then(({ stillBlob, motionFrames: frames }) => {
         if (cancelled) return;
-        createdUrl = URL.createObjectURL(blob);
+        createdUrl = URL.createObjectURL(stillBlob);
         setImageUrl(createdUrl);
+        setMotionFrames(frames);
         setLoading(false);
+
+        if (frames && frames.length >= 2) {
+          playLiveMotionClip(frames, false);
+        }
 
         if (photo.sender_id !== currentUserId) {
           void api.markPhotoViewed(photo.id, false).catch(() => {});
@@ -80,6 +122,10 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     return () => {
       cancelled = true;
       ctrl.abort();
+      stopLivePlayback();
+      if (liveHoldTimerRef.current !== null) {
+        clearTimeout(liveHoldTimerRef.current);
+      }
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [photo.id, roomKey, currentUserId]);
@@ -255,16 +301,72 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
         )}
         {error && <p className="px-6 text-center text-sm text-red-300">{error}</p>}
         {!loading && !error && imageUrl && (
-          <img
-            src={imageUrl}
-            alt={photo.caption || photo.original_filename}
-            className={
-              zoomOriginal
-                ? 'max-w-none cursor-zoom-out'
-                : 'max-h-full max-w-full cursor-zoom-in object-contain'
-            }
-            onClick={() => setZoomOriginal((z) => !z)}
-          />
+          <div className="relative flex max-h-full max-w-full items-center justify-center">
+            <img
+              src={
+                isPlayingLive && motionFrames?.[liveFrameIndex]
+                  ? motionFrames[liveFrameIndex]
+                  : imageUrl
+              }
+              alt={photo.caption || photo.original_filename}
+              className={`${
+                zoomOriginal
+                  ? 'max-w-none cursor-zoom-out'
+                  : 'max-h-full max-w-full cursor-zoom-in object-contain'
+              } transition-transform duration-200 ${isPlayingLive ? 'scale-[1.015]' : ''}`}
+              onPointerDown={() => {
+                if (!motionFrames || motionFrames.length < 2) return;
+                liveHoldTimerRef.current = window.setTimeout(() => {
+                  playLiveMotionClip(motionFrames, true);
+                }, 220);
+              }}
+              onPointerUp={() => {
+                if (liveHoldTimerRef.current !== null) {
+                  clearTimeout(liveHoldTimerRef.current);
+                  liveHoldTimerRef.current = null;
+                }
+                if (isPlayingLive) stopLivePlayback();
+              }}
+              onPointerLeave={() => {
+                if (liveHoldTimerRef.current !== null) {
+                  clearTimeout(liveHoldTimerRef.current);
+                  liveHoldTimerRef.current = null;
+                }
+                if (isPlayingLive) stopLivePlayback();
+              }}
+              onClick={() => {
+                if (!isPlayingLive) setZoomOriginal((z) => !z);
+              }}
+            />
+
+            {motionFrames && motionFrames.length >= 2 && (
+              <button
+                type="button"
+                data-testid="viewer-live-photo-badge"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isPlayingLive) stopLivePlayback();
+                  else playLiveMotionClip(motionFrames, false);
+                }}
+                aria-label="Play Live Photo motion"
+                className={`absolute left-3 top-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-wider backdrop-blur-md transition-colors ${
+                  isPlayingLive
+                    ? 'border-amber-300/70 bg-amber-300/20 text-amber-200'
+                    : 'border-white/25 bg-black/55 text-white hover:bg-black/75'
+                }`}
+              >
+                <span className="relative flex h-3 w-3 items-center justify-center">
+                  <span
+                    className={`absolute inset-0 rounded-full border border-dashed border-current ${
+                      isPlayingLive ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span className="h-1 w-1 rounded-full bg-current" />
+                </span>
+                <span>LIVE</span>
+              </button>
+            )}
+          </div>
         )}
 
         {index > 0 && (

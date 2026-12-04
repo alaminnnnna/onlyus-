@@ -3,7 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  CheckCircle2,
+  Check,
   ChevronDown,
   ChevronUp,
   ImagePlus,
@@ -21,6 +21,7 @@ import {
   packEncryptedPhotoFrame,
   preparePhotoForUpload,
 } from '../lib/crypto';
+import { packLivePhotoContainer } from '../lib/livePhoto';
 import { QueueItem, QueueStats, UploadQueueController } from '../lib/uploadQueue';
 import {
   computeExpiresAtIso,
@@ -31,6 +32,8 @@ import {
   ViewingMode,
 } from '../lib/validation';
 import type { SelectedPhotoDraft } from '../types';
+import { BlurFadeText } from './reactbits/BlurFadeText';
+import { SpotlightSurface } from './reactbits/SpotlightSurface';
 
 interface SendPhotosViewProps {
   roomKey: CryptoKey | null;
@@ -192,8 +195,9 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
           const prepared = await preparePhotoForUpload(draft.file, compressImages);
           if (signal.aborted) throw new Error('Upload cancelled.');
 
-          const photoBuf = await prepared.uploadBlob.arrayBuffer();
-          const encPhoto = await encryptBytesWithRoomKey(roomKey, photoBuf);
+          const stillBytes = new Uint8Array(await prepared.uploadBlob.arrayBuffer());
+          const framedBytes = packLivePhotoContainer(stillBytes, draft.liveMotionFrames);
+          const encPhoto = await encryptBytesWithRoomKey(roomKey, framedBytes);
           onProgress(20);
 
           let thumbCipher: Uint8Array | null = null;
@@ -272,44 +276,138 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
     };
 
     const isAllDone = stats.isComplete && stats.failed === 0;
+    const failedItems = queueItems.filter((item) => item.status === 'failed');
 
     return (
-      <div className="animate-fade-up mx-auto max-w-2xl space-y-6">
-        <div className="rounded-2xl border border-[#E9E6E1] bg-white p-6 shadow-xs dark:border-white/[0.09] dark:bg-[#121216]">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h1 className="font-display text-xl font-semibold text-[#161413] dark:text-[#F5F5F7]">
-                {isAllDone
-                  ? 'Photos sent'
-                  : stats.isPaused
-                    ? 'Upload paused'
-                    : stats.isComplete && stats.failed > 0
-                      ? 'Some photos failed'
-                      : 'Encrypting & sending...'}
-              </h1>
-              <p className="mt-1 font-mono text-sm tabular-nums text-[#66615C] dark:text-[#9898A2]">
-                {stats.sent} of {stats.total} uploaded · {stats.overallPercent}%
-              </p>
+      <div className="animate-fade-up mx-auto flex min-h-[calc(100dvh-160px)] max-w-md flex-col justify-center py-4">
+        <div className="space-y-6 text-center">
+          {/* Editorial Status Emblem */}
+          <div className="mx-auto flex flex-col items-center">
+            {isAllDone ? (
+              <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-600/25 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-500/15 dark:text-emerald-400">
+                <Check className="h-6 w-6" strokeWidth={2.5} />
+              </div>
+            ) : (
+              <div className="theme-surface-alt flex h-14 w-14 items-center justify-center rounded-full border font-mono text-sm font-semibold tabular-nums">
+                {stats.overallPercent}%
+              </div>
+            )}
+
+            <BlurFadeText
+              as="h1"
+              className="mt-4 font-display text-2xl font-semibold tracking-tight"
+            >
+              {isAllDone
+                ? 'Photos sent'
+                : stats.isPaused
+                  ? 'Upload paused'
+                  : stats.isComplete && stats.failed > 0
+                    ? 'Some photos failed'
+                    : 'Encrypting & sending...'}
+            </BlurFadeText>
+
+            <p className="theme-muted-text mt-1 font-mono text-xs tabular-nums">
+              {isAllDone
+                ? `${stats.total} photo${stats.total === 1 ? '' : 's'} encrypted · ${formatBytes(totalSize)}`
+                : `${stats.sent} of ${stats.total} uploaded · ${stats.overallPercent}%`}
+            </p>
+          </div>
+
+          {/* Hairline Live Progress Bar (while sending) */}
+          {!isAllDone && (
+            <div className="mx-auto h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.1]">
+              <div
+                className="h-full rounded-full bg-[#161413] transition-[width] duration-200 dark:bg-[#F5F5F7]"
+                style={{ width: `${stats.overallPercent}%` }}
+              />
             </div>
-            {isAllDone && <CheckCircle2 className="h-6 w-6 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />}
+          )}
+
+          {/* Clean Visual Photo Strip Mosaic (no clunky table rows for successful photos) */}
+          <div
+            className={`mx-auto grid gap-2 ${
+              queueItems.length === 1
+                ? 'max-w-[200px] grid-cols-1'
+                : queueItems.length === 2
+                  ? 'max-w-[260px] grid-cols-2'
+                  : 'max-w-xs grid-cols-3'
+            }`}
+          >
+            {queueItems.slice(0, 6).map((item, idx) => {
+              const extraCount = idx === 5 && queueItems.length > 6 ? queueItems.length - 6 : 0;
+              return (
+                <div
+                  key={item.id}
+                  className="relative aspect-square overflow-hidden rounded-xl border border-black/[0.08] bg-black/[0.04] dark:border-white/[0.1] dark:bg-white/[0.05]"
+                >
+                  <img
+                    src={item.payload.previewUrl}
+                    alt={item.name}
+                    className={`h-full w-full object-cover transition-opacity ${
+                      item.status === 'sent' ? 'opacity-100' : 'opacity-65'
+                    }`}
+                  />
+                  {item.status === 'uploading' && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/45 font-mono text-[11px] font-semibold text-white">
+                      {item.progress}%
+                    </span>
+                  )}
+                  {item.status === 'sent' && !isAllDone && (
+                    <span className="absolute bottom-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white">
+                      <Check className="h-3 w-3" strokeWidth={2.5} />
+                    </span>
+                  )}
+                  {extraCount > 0 && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/55 font-mono text-sm font-semibold text-white">
+                      +{extraCount}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
-          <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-[#EFECE7] dark:bg-[#19191F]">
-            <div
-              className="h-full rounded-full bg-[#B83B52] transition-[width] duration-150 dark:bg-[#F4607E]"
-              style={{ width: `${isAllDone ? 100 : stats.overallPercent}%` }}
-            />
-          </div>
+          {/* Failed Item Controls (only shown when failures occur) */}
+          {failedItems.length > 0 && (
+            <div className="theme-surface theme-divider divide-y rounded-2xl border text-left">
+              {failedItems.map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium">{item.name}</p>
+                    <p className="text-[11px] text-red-600 dark:text-red-400">
+                      {item.error || 'Upload failed'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => queueRef.current?.retryItem(item.id)}
+                      className="theme-surface-alt min-h-[34px] cursor-pointer rounded-lg border px-2.5 text-xs font-medium"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => queueRef.current?.skipItem(item.id)}
+                      className="theme-muted-text min-h-[34px] cursor-pointer rounded-lg px-2 text-xs"
+                    >
+                      Skip
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
-          {/* Queue Controls */}
-          <div className="mt-5 flex flex-wrap items-center gap-2.5">
+          {/* Action Controls */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             {!stats.isComplete && (
               <>
                 {stats.isPaused ? (
                   <button
                     type="button"
                     onClick={() => queueRef.current?.resume()}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#161413] px-4 text-sm font-medium text-white dark:bg-[#F5F5F7] dark:text-[#09090B]"
+                    className="theme-primary-btn inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-xl px-5 text-sm font-medium"
                   >
                     <Play className="h-4 w-4" />
                     <span>Resume</span>
@@ -318,7 +416,7 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
                   <button
                     type="button"
                     onClick={() => queueRef.current?.pause()}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#E9E6E1] px-4 text-sm font-medium text-[#161413] dark:border-white/[0.09] dark:text-[#F5F5F7]"
+                    className="theme-surface-alt inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-xl border px-5 text-sm font-medium"
                   >
                     <Pause className="h-4 w-4" />
                     <span>Pause</span>
@@ -327,9 +425,9 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
                 <button
                   type="button"
                   onClick={() => queueRef.current?.cancelAll()}
-                  className="min-h-[44px] rounded-xl border border-[#E9E6E1] px-4 text-sm font-medium text-red-600 hover:bg-red-50 dark:border-white/[0.09] dark:text-red-400 dark:hover:bg-red-950/30"
+                  className="min-h-[46px] cursor-pointer rounded-xl border border-red-200 px-4 text-sm font-medium text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400 dark:hover:bg-red-950/30"
                 >
-                  Cancel remaining
+                  Cancel
                 </button>
               </>
             )}
@@ -338,7 +436,7 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
               <button
                 type="button"
                 onClick={() => queueRef.current?.retryAllFailed()}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#161413] px-4 text-sm font-medium text-white dark:bg-[#F5F5F7] dark:text-[#09090B]"
+                className="theme-primary-btn inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-xl px-5 text-sm font-medium"
               >
                 <RotateCcw className="h-4 w-4" />
                 <span>Retry failed ({stats.failed})</span>
@@ -346,119 +444,86 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
             )}
 
             {stats.isComplete && activeTransferId && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!completedRef.current && activeTransferId) {
-                    void finalizeTransfer(activeTransferId);
-                  }
-                  onClearDrafts();
-                  onComplete(activeTransferId);
-                }}
-                className="min-h-[44px] rounded-xl bg-[#161413] px-5 text-sm font-medium text-white dark:bg-[#F5F5F7] dark:text-[#09090B]"
-              >
-                Done · View photos
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!completedRef.current && activeTransferId) {
+                      void finalizeTransfer(activeTransferId);
+                    }
+                    onClearDrafts();
+                    onComplete(activeTransferId);
+                  }}
+                  className="theme-primary-btn min-h-[46px] flex-1 cursor-pointer rounded-xl px-5 text-sm font-semibold transition-transform active:scale-[0.98] hover:opacity-90"
+                >
+                  Done · View photos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearDrafts();
+                    setPhase('selecting');
+                    setQueueItems([]);
+                    setQueueStats(null);
+                    setActiveTransferId(null);
+                  }}
+                  className="theme-surface-alt min-h-[46px] cursor-pointer rounded-xl border px-4 text-sm font-medium hover:opacity-85"
+                >
+                  Send more
+                </button>
+              </>
             )}
           </div>
-        </div>
-
-        {/* Per-Photo Queue List */}
-        <div className="divide-y divide-[#E9E6E1] overflow-hidden rounded-2xl border border-[#E9E6E1] bg-white dark:divide-[#26252B] dark:border-white/[0.09] dark:bg-[#121216]">
-          {queueItems.map((item) => (
-            <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <img
-                  src={item.payload.previewUrl}
-                  alt={item.name}
-                  className="h-11 w-11 shrink-0 rounded-lg bg-[#EFECE7] object-cover dark:bg-[#19191F]"
-                />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-[#161413] dark:text-[#F5F5F7]">
-                    {item.name}
-                  </p>
-                  <p className="font-mono text-xs tabular-nums text-[#66615C] dark:text-[#9898A2]">
-                    {formatBytes(item.size)}
-                    {item.error ? ` · ${item.error}` : ''}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                {item.status === 'sent' && (
-                  <span className="text-xs font-medium text-[#B83B52] dark:text-[#E1566E]">
-                    Sent
-                  </span>
-                )}
-                {item.status === 'uploading' && (
-                  <span className="font-mono text-xs tabular-nums text-[#161413] dark:text-[#F5F5F7]">
-                    Uploading {item.progress}%
-                  </span>
-                )}
-                {item.status === 'waiting' && (
-                  <span className="text-xs text-[#66615C] dark:text-[#9898A2]">Waiting</span>
-                )}
-                {item.status === 'skipped' && (
-                  <span className="text-xs text-[#66615C] dark:text-[#9898A2]">Skipped</span>
-                )}
-                {item.status === 'cancelled' && (
-                  <span className="text-xs text-[#66615C] dark:text-[#9898A2]">Cancelled</span>
-                )}
-                {item.status === 'failed' && (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => queueRef.current?.retryItem(item.id)}
-                      className="min-h-[36px] rounded-lg border border-[#E9E6E1] px-2.5 text-xs font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:text-[#F5F5F7]"
-                    >
-                      Retry
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => queueRef.current?.skipItem(item.id)}
-                      className="min-h-[36px] rounded-lg px-2 text-xs text-[#66615C] hover:text-[#161413] dark:text-[#9898A2]"
-                    >
-                      Skip
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="animate-fade-up mx-auto max-w-4xl space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+    <div className="animate-fade-up mx-auto max-w-4xl space-y-5">
+      {/* Header Bar with Direct Send CTA in top-right (replaces useless Clear All CTA) */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onBack}
             aria-label="Go back"
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#E9E6E1] bg-white text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#121216] dark:text-[#F5F5F7]"
+            className="theme-surface-alt flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border transition-opacity hover:opacity-80"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
-          <div>
-            <h1 className="font-display text-2xl font-semibold tracking-tight">Send Photos</h1>
-            <p className="text-xs text-[#66615C] dark:text-[#9898A2]">
-              Select multiple photos and send them together in one tap.
+          <div className="min-w-0">
+            <BlurFadeText as="h1" className="font-display text-2xl font-semibold tracking-tight">
+              Send Photos
+            </BlurFadeText>
+            <p className="theme-muted-text truncate font-mono text-[11.5px] tabular-nums">
+              {drafts.length > 0
+                ? `${drafts.length} photo${drafts.length === 1 ? '' : 's'} · ${formatBytes(totalSize)}${compressImages ? ' · Compressed' : ''}`
+                : 'Select photos to send together.'}
             </p>
           </div>
         </div>
 
         {drafts.length > 0 && (
-          <button
-            type="button"
-            onClick={onClearDrafts}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#66615C] hover:bg-[#EFECE7] dark:text-[#9898A2] dark:hover:bg-[#1E1D22]"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Clear all</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={onClearDrafts}
+              aria-label="Clear all selected photos"
+              className="theme-surface-alt flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border transition-opacity hover:opacity-80"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              data-testid="send-header-submit"
+              onClick={() => void handleSendAll()}
+              className="theme-primary-btn inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-transform active:scale-95 hover:opacity-90"
+            >
+              <Send className="h-4 w-4" />
+              <span>Send</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -498,116 +563,108 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
       )}
 
       {drafts.length === 0 ? (
-        /* Empty-State Picker & Drag-Drop Zone */
-        <div
-          data-testid="send-empty-dropzone"
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            handleFilesSelected(e.dataTransfer.files);
-          }}
-          className={`rounded-2xl border-2 border-dashed p-7 text-center transition-colors ${
-            isDragging
-              ? 'border-[#B83B52] bg-[#B83B52]/[0.04] dark:border-[#E1566E] dark:bg-[#E1566E]/[0.06]'
-              : 'border-[#DCD6CE] bg-white dark:border-[#2A2930] dark:bg-[#121216]'
+        /* Empty-State Dropzone (if opened directly without picking via trigger) */
+        <SpotlightSurface
+          className={`rounded-2xl border border-dashed p-10 text-center transition-colors ${
+            isDragging ? 'ring-2 ring-[#161413]/30 dark:ring-white/30' : ''
           }`}
         >
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FAF9F7] text-[#B83B52] dark:bg-[#19191F] dark:text-[#E1566E]">
-            <ImagePlus className="h-6 w-6" />
-          </div>
-          <p className="mt-3 text-sm font-medium text-[#161413] dark:text-[#F5F5F7]">
-            Choose photos from your device
-          </p>
-          <p className="mt-1 text-xs text-[#66615C] dark:text-[#9898A2]">
-            Select 1, 10, 50, or up to {MAX_BATCH_FILES} photos · JPG, PNG, WEBP, HEIC
-          </p>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="mt-4 min-h-[44px] cursor-pointer rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-5 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#27262C]"
+          <div
+            data-testid="send-empty-dropzone"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFilesSelected(e.dataTransfer.files);
+            }}
           >
-            Select photos
-          </button>
-        </div>
+            <div className="theme-surface-alt mx-auto flex h-12 w-12 items-center justify-center rounded-xl border text-[#161413] dark:text-[#F5F5F7]">
+              <ImagePlus className="h-5 w-5" />
+            </div>
+            <p className="mt-4 font-display text-lg font-medium">
+              Choose photos from your device
+            </p>
+            <p className="theme-muted-text mt-1 text-xs">
+              Select up to {MAX_BATCH_FILES} photos · JPG, PNG, WEBP, HEIC
+            </p>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="theme-primary-btn mt-5 min-h-[44px] cursor-pointer rounded-xl px-6 text-sm font-semibold transition-transform active:scale-[0.98] hover:opacity-90"
+            >
+              Select photos
+            </button>
+          </div>
+        </SpotlightSurface>
       ) : (
         <>
-          {/* 1. Selected Photos Shown First */}
+          {/* Full-Bleed Thumbnail Grid Directly (zero redundant "Selected: N" box above) */}
           <section data-testid="send-selected-photos-section" className="space-y-4">
-            <div className="theme-surface flex flex-col justify-between gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:p-5">
-              <div>
-                <p className="font-display text-lg font-semibold">
-                  Selected: <span className="tabular-nums">{drafts.length}</span> photo{drafts.length === 1 ? '' : 's'}
-                </p>
-                <p className="theme-muted-text mt-0.5 font-mono text-xs tabular-nums">
-                  Total size: {formatBytes(totalSize)} · {compressImages ? 'Compressed' : 'Original quality'}
-                </p>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="theme-surface-alt inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-4 text-sm font-medium transition-opacity hover:opacity-85"
-                >
-                  <ImagePlus className="h-4 w-4" />
-                  <span>Add more</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSendAll()}
-                  className="theme-primary-btn inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium transition-opacity hover:opacity-90"
-                >
-                  <Send className="h-4 w-4" />
-                  <span>Send All</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Selected Thumbnails Grid with Reorder, Remove & Inline Add Tile */}
             <div
               data-testid="send-selected-photos-grid"
-              className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleFilesSelected(e.dataTransfer.files);
+              }}
+              className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4"
             >
               {drafts.map((item, idx) => (
                 <div
                   key={item.id}
-                  className="theme-surface group relative overflow-hidden rounded-xl border"
+                  className="group relative aspect-square overflow-hidden rounded-xl border border-black/[0.08] bg-black/[0.04] dark:border-white/[0.1] dark:bg-white/[0.05]"
                 >
                   <button
                     type="button"
                     onClick={() => setPreviewDraft(item)}
                     aria-label={`Preview ${item.name}`}
-                    className="block aspect-square w-full cursor-pointer overflow-hidden bg-[#EFECE7] dark:bg-[#19191F]"
+                    className="block h-full w-full cursor-pointer overflow-hidden"
                   >
                     <img
                       src={item.previewUrl}
                       alt={item.name}
-                      className="h-full w-full object-cover"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                   </button>
+
+                  {item.liveMotionFrames && item.liveMotionFrames.length >= 2 && (
+                    <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-black/55 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-amber-200 backdrop-blur-sm">
+                      LIVE
+                    </span>
+                  )}
+
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/65 to-transparent"
+                  />
 
                   <button
                     type="button"
                     onClick={() => onRemoveDraft(item.id)}
                     aria-label={`Remove ${item.name}`}
-                    className="absolute right-1.5 top-1.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white hover:bg-black"
+                    className="absolute right-2 top-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-colors hover:bg-black"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-3.5 w-3.5" />
                   </button>
 
-                  <div className="theme-muted-text flex items-center justify-between gap-1 px-2.5 py-2 text-[11px]">
-                    <span className="truncate font-mono tabular-nums">{formatBytes(item.size)}</span>
-                    <div className="flex shrink-0 items-center gap-1">
+                  <div className="absolute inset-x-2 bottom-1.5 flex items-center justify-between gap-1 text-[10.5px] text-white/95">
+                    <span className="font-mono tabular-nums">{formatBytes(item.size)}</span>
+                    <div className="flex items-center gap-0.5">
                       <button
                         type="button"
                         disabled={idx === 0}
                         onClick={() => onReorderDraft(idx, -1)}
                         aria-label={`Move ${item.name} earlier`}
-                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/45 hover:bg-black/75 disabled:opacity-30"
                       >
                         <ArrowLeft className="h-3 w-3" />
                       </button>
@@ -616,7 +673,7 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
                         disabled={idx === drafts.length - 1}
                         onClick={() => onReorderDraft(idx, 1)}
                         aria-label={`Move ${item.name} later`}
-                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/45 hover:bg-black/75 disabled:opacity-30"
                       >
                         <ArrowRight className="h-3 w-3" />
                       </button>
@@ -630,167 +687,128 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Add more photos"
-                  className="theme-surface theme-muted-text flex aspect-square cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center text-xs font-medium transition-colors hover:border-[#B83B52] dark:hover:border-[#E1566E]"
+                  className={`theme-surface theme-muted-text flex aspect-square cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-4 text-center text-xs font-medium transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7] ${
+                    isDragging ? 'ring-2 ring-[#161413]/30 dark:ring-white/30' : ''
+                  }`}
                 >
-                  <span className="theme-surface-alt theme-accent-text flex h-10 w-10 items-center justify-center rounded-full">
-                    <ImagePlus className="h-5 w-5" />
-                  </span>
+                  <ImagePlus className="h-5 w-5" />
                   <span>Add more</span>
                 </button>
               )}
             </div>
           </section>
 
-          {/* 2. Add More Dropzone & Transfer Components Shown After Selected Photos */}
-          <section data-testid="send-add-components-section" className="space-y-4">
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                handleFilesSelected(e.dataTransfer.files);
-              }}
-              className={`flex flex-col justify-between gap-3 rounded-2xl border-2 border-dashed p-4 transition-colors sm:flex-row sm:items-center sm:px-5 ${
-                isDragging
-                  ? 'border-[#B83B52] bg-[#B83B52]/[0.04] dark:border-[#E1566E] dark:bg-[#E1566E]/[0.06]'
-                  : 'theme-surface'
-              }`}
+          {/* 2. Flat Editorial Transfer Details (no duplicate "Add more" box, no nested cards) */}
+          <section
+            data-testid="send-add-components-section"
+            className="theme-divider space-y-4 border-t pt-5"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="transfer-name" className="theme-muted-text block text-xs font-medium">
+                  Transfer name (optional)
+                </label>
+                <input
+                  id="transfer-name"
+                  type="text"
+                  maxLength={80}
+                  value={transferName}
+                  onChange={(e) => setTransferName(e.target.value)}
+                  placeholder="Weekend"
+                  className="theme-composer-input mt-1.5 min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none transition-colors focus:border-[#161413] dark:focus:border-white/50"
+                />
+              </div>
+              <div>
+                <label htmlFor="transfer-caption" className="theme-muted-text block text-xs font-medium">
+                  Caption (optional)
+                </label>
+                <input
+                  id="transfer-caption"
+                  type="text"
+                  maxLength={300}
+                  value={caption}
+                  onChange={(e) => setCaption(e.target.value)}
+                  placeholder="Add a note for your partner"
+                  className="theme-composer-input mt-1.5 min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none transition-colors focus:border-[#161413] dark:focus:border-white/50"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowSettings((s) => !s)}
+              className="theme-muted-text inline-flex min-h-[38px] cursor-pointer items-center gap-2 text-xs font-medium hover:text-[#161413] dark:hover:text-[#F5F5F7]"
             >
-              <div className="flex items-center gap-3">
-                <div className="theme-surface-alt theme-accent-text flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
-                  <ImagePlus className="h-5 w-5" />
-                </div>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Transfer options (expiration, downloads, quality)</span>
+              {showSettings ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+
+            {showSettings && (
+              <div className="theme-divider space-y-4 border-t pt-4">
                 <div>
-                  <p className="text-sm font-medium">
-                    Add more photos to this batch
-                  </p>
-                  <p className="theme-muted-text text-xs">
-                    Drop files here or pick up to {MAX_BATCH_FILES} photos · JPG, PNG, WEBP, HEIC
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="theme-surface-alt min-h-[40px] shrink-0 cursor-pointer rounded-xl border px-4 text-xs font-medium hover:opacity-85"
-              >
-                Select more photos
-              </button>
-            </div>
-
-            {/* Transfer Details & Optional Settings */}
-            <div className="theme-surface rounded-2xl border p-4 sm:p-5">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="transfer-name" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                    Transfer name (optional)
-                  </label>
-                  <input
-                    id="transfer-name"
-                    type="text"
-                    maxLength={80}
-                    value={transferName}
-                    onChange={(e) => setTransferName(e.target.value)}
-                    placeholder="Weekend"
-                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.09] dark:bg-[#0E0E11] dark:focus:border-[#E1566E]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="transfer-caption" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                    Caption (optional)
-                  </label>
-                  <input
-                    id="transfer-caption"
-                    type="text"
-                    maxLength={300}
-                    value={caption}
-                    onChange={(e) => setCaption(e.target.value)}
-                    placeholder="Add a note for your partner"
-                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.09] dark:bg-[#0E0E11] dark:focus:border-[#E1566E]"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowSettings((s) => !s)}
-                className="mt-3 inline-flex min-h-[40px] cursor-pointer items-center gap-2 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#FAF9F7]"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>Transfer options (expiration, downloads, quality)</span>
-                {showSettings ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              </button>
-
-              {showSettings && (
-                <div className="mt-4 space-y-4 border-t border-[#E9E6E1] pt-4 dark:border-white/[0.09]">
-                  <div>
-                    <span className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                      Auto-expiration
-                    </span>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {EXPIRATION_CHOICES.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setExpiration(opt.value)}
-                          className={`min-h-[36px] rounded-lg border px-3 text-xs font-medium transition-colors ${
-                            expiration === opt.value
-                              ? 'border-[#161413] bg-[#161413] text-white dark:border-[#E1566E] dark:bg-[#E1566E] dark:text-[#0A0A0C]'
-                              : 'border-[#E9E6E1] bg-[#FAF9F7] text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="viewing-mode-select" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                        Viewing mode
-                      </label>
-                      <select
-                        id="viewing-mode-select"
-                        value={viewingMode}
-                        onChange={(e) => setViewingMode(e.target.value as ViewingMode)}
-                        className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm dark:border-white/[0.09] dark:bg-[#0E0E11]"
+                  <span className="theme-muted-text block text-xs font-medium">
+                    Auto-expiration
+                  </span>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {EXPIRATION_CHOICES.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setExpiration(opt.value)}
+                        className={`min-h-[36px] cursor-pointer rounded-lg border px-3 text-xs font-medium transition-colors ${
+                          expiration === opt.value
+                            ? 'theme-primary-btn border-transparent'
+                            : 'theme-surface-alt hover:opacity-85'
+                        }`}
                       >
-                        <option value="normal">Normal viewing</option>
-                        <option value="temporary">Temporary viewing (24h default)</option>
-                        <option value="one_time">One-time view</option>
-                      </select>
-                    </div>
-
-                    <div className="flex flex-col justify-center gap-2.5">
-                      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#161413] dark:text-[#F5F5F7]">
-                        <input
-                          type="checkbox"
-                          checked={allowDownload}
-                          onChange={(e) => setAllowDownload(e.target.checked)}
-                          className="h-4 w-4 rounded accent-[#B83B52] dark:accent-[#E1566E]"
-                        />
-                        <span>Allow partner to download &amp; ZIP</span>
-                      </label>
-
-                      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#161413] dark:text-[#F5F5F7]">
-                        <input
-                          type="checkbox"
-                          checked={compressImages}
-                          onChange={(e) => setCompressImages(e.target.checked)}
-                          className="h-4 w-4 rounded accent-[#B83B52] dark:accent-[#E1566E]"
-                        />
-                        <span>Compress large photos (saves data)</span>
-                      </label>
-                    </div>
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
-            </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="viewing-mode-select" className="theme-muted-text block text-xs font-medium">
+                      Viewing mode
+                    </label>
+                    <select
+                      id="viewing-mode-select"
+                      value={viewingMode}
+                      onChange={(e) => setViewingMode(e.target.value as ViewingMode)}
+                      className="theme-composer-input mt-1.5 min-h-[42px] w-full rounded-xl border px-3 text-sm outline-none"
+                    >
+                      <option value="normal">Normal viewing</option>
+                      <option value="temporary">Temporary viewing (24h default)</option>
+                      <option value="one_time">One-time view</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col justify-center gap-2.5">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={allowDownload}
+                        onChange={(e) => setAllowDownload(e.target.checked)}
+                        className="h-4 w-4 rounded accent-[#161413] dark:accent-[#F5F5F7]"
+                      />
+                      <span>Allow partner to download &amp; ZIP</span>
+                    </label>
+
+                    <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={compressImages}
+                        onChange={(e) => setCompressImages(e.target.checked)}
+                        className="h-4 w-4 rounded accent-[#161413] dark:accent-[#F5F5F7]"
+                      />
+                      <span>Compress large photos (saves data)</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
         </>
       )}
@@ -809,7 +827,7 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
               type="button"
               onClick={() => setPreviewDraft(null)}
               aria-label="Close preview"
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
             >
               <X className="h-5 w-5" />
             </button>

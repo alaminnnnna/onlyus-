@@ -74,145 +74,156 @@
   }
 }
 
-/* Multi-Theme Design Tokens & Apple Liquid Glass Optical Material System */
+/* Multi-Theme Design Tokens & Architectural Optical Material System */
 :root,
 [data-theme='light'] {
   --theme-canvas: #FAF9F7;
-  --theme-header: rgba(255, 255, 255, 0.94);
+  --theme-header: rgba(250, 249, 247, 0.9);
   --theme-surface: #FFFFFF;
-  --theme-surface-alt: #FAF9F7;
-  --theme-border: #E9E6E1;
+  --theme-surface-alt: #F4F2EE;
+  --theme-border: rgba(22, 20, 19, 0.09);
   --theme-ink: #161413;
   --theme-muted: #66615C;
-  --theme-accent: #B83B52;
+  --theme-accent: #161413;
   --theme-accent-fg: #FFFFFF;
   --theme-btn-primary: #161413;
   --theme-btn-primary-fg: #FFFFFF;
-  --theme-bubble-mine: linear-gradient(135deg, #1B1817 0%, #12100F 100%);
+  --theme-bubble-mine: linear-gradient(135deg, #1E1B19 0%, #141210 100%);
   --theme-bubble-mine-fg: #FFFFFF;
   --theme-bubble-partner: #FFFFFF;
   --theme-surface-shadow: 0 1px 2px rgba(22, 20, 19, 0.04);
-  --theme-backdrop-filter: blur(12px);
-  --dock-bg: rgba(255, 255, 255, 0.84);
-  --dock-border: rgba(0, 0, 0, 0.08);
-  --dock-shadow: 0 14px 38px -10px rgba(22, 20, 19, 0.22), 0 2px 8px rgba(22, 20, 19, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --dock-blur: blur(26px) saturate(180%);
-  --theme-input-bg: #F5F2EE;
-  --theme-input-border: rgba(22, 20, 19, 0.11);
+  --theme-backdrop-filter: blur(14px);
+  --theme-spotlight: rgba(22, 20, 19, 0.045);
+  --dock-bg: rgba(255, 255, 255, 0.88);
+  --dock-border: rgba(22, 20, 19, 0.08);
+  --dock-shadow: 0 14px 36px -10px rgba(22, 20, 19, 0.16), 0 2px 8px rgba(22, 20, 19, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --dock-blur: blur(26px) saturate(160%);
+  --theme-input-bg: #F4F2EE;
+  --theme-input-border: rgba(22, 20, 19, 0.1);
+  --theme-selection-bg: rgba(22, 20, 19, 0.14);
+  --theme-selection-fg: #161413;
 }
 
 [data-theme='dark'] {
   --theme-canvas: #09090B;
-  --theme-header: rgba(18, 18, 22, 0.9);
+  --theme-header: rgba(14, 14, 18, 0.88);
   --theme-surface: #121216;
-  --theme-surface-alt: #19191F;
+  --theme-surface-alt: #1A1A20;
   --theme-border: rgba(255, 255, 255, 0.09);
   --theme-ink: #F5F5F7;
   --theme-muted: #9898A2;
-  --theme-accent: #F4607E;
+  --theme-accent: #F5F5F7;
   --theme-accent-fg: #09090B;
   --theme-btn-primary: #F5F5F7;
   --theme-btn-primary-fg: #09090B;
-  --theme-bubble-mine: linear-gradient(135deg, #F5F5F7 0%, #E4E4EA 100%);
+  --theme-bubble-mine: linear-gradient(135deg, #F5F5F7 0%, #E6E6EB 100%);
   --theme-bubble-mine-fg: #09090B;
-  --theme-bubble-partner: #191921;
+  --theme-bubble-partner: #18181E;
   --theme-surface-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
   --theme-backdrop-filter: blur(14px);
-  --dock-bg: rgba(20, 20, 24, 0.88);
-  --dock-border: rgba(255, 255, 255, 0.11);
-  --dock-shadow: 0 18px 46px -8px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --dock-blur: blur(26px) saturate(180%);
+  --theme-spotlight: rgba(255, 255, 255, 0.06);
+  --dock-bg: rgba(20, 20, 25, 0.88);
+  --dock-border: rgba(255, 255, 255, 0.1);
+  --dock-shadow: 0 18px 46px -8px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --dock-blur: blur(26px) saturate(160%);
   --theme-input-bg: rgba(255, 255, 255, 0.06);
   --theme-input-border: rgba(255, 255, 255, 0.12);
+  --theme-selection-bg: rgba(245, 245, 247, 0.22);
+  --theme-selection-fg: #FFFFFF;
 }
 
 [data-theme='liquid-glass'] {
-  --theme-canvas: #ECF2FA;
-  --theme-header: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.52) 100%);
-  --theme-surface: linear-gradient(160deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.48) 54%, rgba(255, 255, 255, 0.66) 100%);
-  --theme-surface-alt: rgba(255, 255, 255, 0.46);
-  --theme-border: rgba(255, 255, 255, 0.8);
+  --theme-canvas: #F1F5F9;
+  --theme-header: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.58) 100%);
+  --theme-surface: linear-gradient(160deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.62) 54%, rgba(255, 255, 255, 0.76) 100%);
+  --theme-surface-alt: rgba(241, 245, 249, 0.72);
+  --theme-border: rgba(15, 23, 42, 0.085);
   --theme-ink: #0F172A;
-  --theme-muted: #475569;
-  --theme-accent: #C82356;
+  --theme-muted: #526074;
+  --theme-accent: #0F172A;
   --theme-accent-fg: #FFFFFF;
   --theme-btn-primary: #0F172A;
   --theme-btn-primary-fg: #FFFFFF;
-  --theme-bubble-mine: linear-gradient(145deg, rgba(200, 35, 86, 0.92) 0%, rgba(164, 24, 70, 0.88) 100%);
+  --theme-bubble-mine: linear-gradient(145deg, #1E293B 0%, #0F172A 100%);
   --theme-bubble-mine-fg: #FFFFFF;
-  --theme-bubble-partner: linear-gradient(160deg, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0.58) 100%);
+  --theme-bubble-partner: linear-gradient(160deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.7) 100%);
   --theme-surface-shadow:
-    0 18px 42px -14px rgba(15, 23, 42, 0.13),
-    0 4px 12px -2px rgba(15, 23, 42, 0.05),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.95),
-    inset 0 -1px 1px rgba(148, 163, 184, 0.18);
-  --theme-backdrop-filter: blur(28px) saturate(195%) brightness(1.04);
-  --dock-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.48) 55%, rgba(255, 255, 255, 0.68) 100%);
-  --dock-border: rgba(255, 255, 255, 0.86);
+    0 14px 36px -14px rgba(15, 23, 42, 0.1),
+    0 2px 8px -2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --theme-backdrop-filter: blur(24px) saturate(165%) brightness(1.02);
+  --theme-spotlight: rgba(15, 23, 42, 0.045);
+  --dock-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(248, 250, 252, 0.66) 55%, rgba(255, 255, 255, 0.82) 100%);
+  --dock-border: rgba(15, 23, 42, 0.09);
   --dock-shadow:
-    0 20px 48px -12px rgba(15, 23, 42, 0.18),
-    0 4px 14px rgba(15, 23, 42, 0.06),
-    inset 0 2px 1px rgba(255, 255, 255, 0.96),
-    inset 0 -1.5px 1px rgba(148, 163, 184, 0.22);
-  --dock-blur: blur(34px) saturate(210%) brightness(1.06);
-  --theme-input-bg: rgba(255, 255, 255, 0.65);
-  --theme-input-border: rgba(15, 23, 42, 0.12);
+    0 16px 40px -12px rgba(15, 23, 42, 0.14),
+    0 3px 10px rgba(15, 23, 42, 0.05),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.98);
+  --dock-blur: blur(28px) saturate(180%) brightness(1.03);
+  --theme-input-bg: rgba(255, 255, 255, 0.78);
+  --theme-input-border: rgba(15, 23, 42, 0.11);
+  --theme-selection-bg: rgba(15, 23, 42, 0.14);
+  --theme-selection-fg: #0F172A;
 }
 
 [data-theme='midnight-glass'] {
-  --theme-canvas: #060812;
-  --theme-header: linear-gradient(180deg, rgba(24, 28, 48, 0.74) 0%, rgba(12, 15, 28, 0.56) 100%);
-  --theme-surface: linear-gradient(160deg, rgba(30, 36, 58, 0.68) 0%, rgba(16, 20, 34, 0.52) 55%, rgba(24, 28, 48, 0.64) 100%);
-  --theme-surface-alt: rgba(255, 255, 255, 0.07);
-  --theme-border: rgba(255, 255, 255, 0.19);
+  --theme-canvas: #070A11;
+  --theme-header: linear-gradient(180deg, rgba(18, 22, 34, 0.78) 0%, rgba(11, 14, 24, 0.62) 100%);
+  --theme-surface: linear-gradient(160deg, rgba(24, 30, 46, 0.72) 0%, rgba(14, 18, 30, 0.56) 55%, rgba(20, 25, 40, 0.68) 100%);
+  --theme-surface-alt: rgba(255, 255, 255, 0.065);
+  --theme-border: rgba(255, 255, 255, 0.12);
   --theme-ink: #F8FAFC;
-  --theme-muted: #A3B1C6;
-  --theme-accent: #FF5E84;
-  --theme-accent-fg: #09090B;
+  --theme-muted: #94A3B8;
+  --theme-accent: #F8FAFC;
+  --theme-accent-fg: #070A11;
   --theme-btn-primary: #F8FAFC;
-  --theme-btn-primary-fg: #090D16;
-  --theme-bubble-mine: linear-gradient(145deg, rgba(255, 94, 132, 0.92) 0%, rgba(226, 62, 108, 0.88) 100%);
-  --theme-bubble-mine-fg: #FFFFFF;
-  --theme-bubble-partner: linear-gradient(160deg, rgba(34, 40, 66, 0.72) 0%, rgba(20, 24, 40, 0.58) 100%);
+  --theme-btn-primary-fg: #070A11;
+  --theme-bubble-mine: linear-gradient(145deg, #F8FAFC 0%, #E2E8F0 100%);
+  --theme-bubble-mine-fg: #070A11;
+  --theme-bubble-partner: linear-gradient(160deg, rgba(30, 36, 54, 0.78) 0%, rgba(18, 22, 34, 0.64) 100%);
   --theme-surface-shadow:
-    0 22px 50px -14px rgba(0, 0, 0, 0.68),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.25),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
-  --theme-backdrop-filter: blur(32px) saturate(190%) brightness(1.08);
-  --dock-bg: linear-gradient(165deg, rgba(36, 42, 68, 0.72) 0%, rgba(16, 20, 36, 0.56) 55%, rgba(28, 34, 56, 0.68) 100%);
-  --dock-border: rgba(255, 255, 255, 0.24);
+    0 20px 44px -14px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --theme-backdrop-filter: blur(28px) saturate(160%);
+  --theme-spotlight: rgba(248, 250, 252, 0.06);
+  --dock-bg: linear-gradient(165deg, rgba(28, 34, 52, 0.78) 0%, rgba(16, 20, 32, 0.64) 55%, rgba(24, 30, 46, 0.74) 100%);
+  --dock-border: rgba(255, 255, 255, 0.16);
   --dock-shadow:
-    0 24px 52px -10px rgba(0, 0, 0, 0.76),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
-  --dock-blur: blur(34px) saturate(200%) brightness(1.1);
-  --theme-input-bg: rgba(255, 255, 255, 0.08);
-  --theme-input-border: rgba(255, 255, 255, 0.16);
+    0 22px 48px -10px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --dock-blur: blur(30px) saturate(175%);
+  --theme-input-bg: rgba(255, 255, 255, 0.075);
+  --theme-input-border: rgba(255, 255, 255, 0.14);
+  --theme-selection-bg: rgba(148, 163, 184, 0.28);
+  --theme-selection-fg: #F8FAFC;
 }
 
 [data-theme='rose-quartz'] {
-  --theme-canvas: #FDF4F6;
-  --theme-header: rgba(255, 251, 252, 0.92);
+  --theme-canvas: #FDF5F7;
+  --theme-header: rgba(255, 252, 253, 0.92);
   --theme-surface: #FFFFFF;
-  --theme-surface-alt: #FAF0F3;
-  --theme-border: #F1DCE3;
+  --theme-surface-alt: #F9EFF2;
+  --theme-border: rgba(139, 41, 73, 0.12);
   --theme-ink: #231118;
   --theme-muted: #765863;
-  --theme-accent: #B32652;
+  --theme-accent: #8B2949;
   --theme-accent-fg: #FFFFFF;
   --theme-btn-primary: #2D121D;
   --theme-btn-primary-fg: #FFFFFF;
   --theme-bubble-mine: linear-gradient(135deg, #2D121D 0%, #4A1C2F 100%);
   --theme-bubble-mine-fg: #FFFFFF;
   --theme-bubble-partner: #FFFFFF;
-  --theme-surface-shadow: 0 2px 10px rgba(179, 38, 82, 0.05);
+  --theme-surface-shadow: 0 2px 10px rgba(139, 41, 73, 0.04);
   --theme-backdrop-filter: blur(14px);
-  --dock-bg: rgba(255, 250, 252, 0.88);
-  --dock-border: rgba(179, 38, 82, 0.14);
-  --dock-shadow: 0 14px 36px -10px rgba(179, 38, 82, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --dock-blur: blur(24px) saturate(180%);
-  --theme-input-bg: #FAF0F3;
-  --theme-input-border: rgba(179, 38, 82, 0.16);
+  --theme-spotlight: rgba(139, 41, 73, 0.05);
+  --dock-bg: rgba(255, 250, 252, 0.9);
+  --dock-border: rgba(139, 41, 73, 0.13);
+  --dock-shadow: 0 14px 36px -10px rgba(139, 41, 73, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --dock-blur: blur(24px) saturate(165%);
+  --theme-input-bg: #F9EFF2;
+  --theme-input-border: rgba(139, 41, 73, 0.14);
+  --theme-selection-bg: rgba(139, 41, 73, 0.16);
+  --theme-selection-fg: #231118;
 }
 
 [data-theme='sage-mist'] {
@@ -220,10 +231,10 @@
   --theme-header: rgba(250, 253, 250, 0.92);
   --theme-surface: #FCFDFC;
   --theme-surface-alt: #EAF0EB;
-  --theme-border: #D9E4DB;
+  --theme-border: rgba(35, 83, 59, 0.12);
   --theme-ink: #132019;
   --theme-muted: #546A5D;
-  --theme-accent: #276749;
+  --theme-accent: #23533B;
   --theme-accent-fg: #FFFFFF;
   --theme-btn-primary: #132019;
   --theme-btn-primary-fg: #FFFFFF;
@@ -232,12 +243,25 @@
   --theme-bubble-partner: #FCFDFC;
   --theme-surface-shadow: 0 2px 10px rgba(19, 32, 25, 0.045);
   --theme-backdrop-filter: blur(14px);
-  --dock-bg: rgba(250, 253, 250, 0.88);
-  --dock-border: rgba(39, 103, 73, 0.15);
-  --dock-shadow: 0 14px 36px -10px rgba(19, 32, 25, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --dock-blur: blur(24px) saturate(180%);
+  --theme-spotlight: rgba(35, 83, 59, 0.05);
+  --dock-bg: rgba(250, 253, 250, 0.9);
+  --dock-border: rgba(35, 83, 59, 0.14);
+  --dock-shadow: 0 14px 36px -10px rgba(19, 32, 25, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --dock-blur: blur(24px) saturate(165%);
   --theme-input-bg: #EAF0EB;
-  --theme-input-border: rgba(39, 103, 73, 0.16);
+  --theme-input-border: rgba(35, 83, 59, 0.15);
+  --theme-selection-bg: rgba(35, 83, 59, 0.18);
+  --theme-selection-fg: #132019;
+}
+
+::selection {
+  background-color: var(--theme-selection-bg);
+  color: var(--theme-selection-fg);
+}
+
+::-moz-selection {
+  background-color: var(--theme-selection-bg);
+  color: var(--theme-selection-fg);
 }
 
 body {

@@ -53,7 +53,7 @@ export const BatchPreviewStrip: React.FC<BatchPreviewStripProps> = ({
       type="button"
       onClick={onOpen}
       aria-label={`Preview photos in batch (${photoCount})`}
-      className="mt-3 grid w-full max-w-sm grid-cols-4 gap-1.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83B52]"
+      className="mt-3 grid w-full max-w-sm grid-cols-4 gap-1.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#161413] dark:focus-visible:ring-white"
     >
       {!loaded
         ? Array.from({ length: Math.min(4, photoCount) }).map((_, i) => (

@@ -42,12 +42,12 @@ export const RoomLockScreen: React.FC<RoomLockScreenProps> = ({
         transition={{ type: 'spring', stiffness: 380, damping: 28 }}
         className="w-full max-w-md rounded-3xl border border-[#E9E6E1] bg-white p-7 shadow-xl dark:border-white/[0.09] dark:bg-[#121216] sm:p-8"
       >
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FAF9F7] text-[#B83B52] ring-1 ring-[#E9E6E1] dark:bg-[#19191F] dark:text-[#F4607E] dark:ring-white/[0.08]">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FAF9F7] text-[#161413] ring-1 ring-[#E9E6E1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:ring-white/[0.08]">
           <Lock className="h-5 w-5" />
         </div>
 
         <div className="mt-5 text-center">
-          <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#B83B52] dark:text-[#F4607E]">
+          <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#66615C] dark:text-[#9898A2]">
             Room Locked
           </span>
           <h1 className="mt-1.5 font-display text-2xl font-semibold tracking-tight">
@@ -83,7 +83,7 @@ export const RoomLockScreen: React.FC<RoomLockScreenProps> = ({
                 if (error) setError(null);
               }}
               placeholder="Enter room password"
-              className="min-h-[48px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-base text-[#161413] outline-none transition-colors focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
+              className="min-h-[48px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-base text-[#161413] outline-none transition-colors focus:border-[#161413] focus:bg-white dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:focus:border-white/40"
             />
           </div>
 
@@ -98,7 +98,7 @@ export const RoomLockScreen: React.FC<RoomLockScreenProps> = ({
         </form>
 
         <div className="mt-6 flex items-center justify-center gap-2 text-xs text-[#66615C] dark:text-[#9898A2]">
-          <ShieldCheck className="h-3.5 w-3.5 text-[#B83B52] dark:text-[#F4607E]" />
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
           <span>End-to-end encrypted 1:1 space</span>
         </div>
       </motion.div>
