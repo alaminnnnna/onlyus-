@@ -344,9 +344,14 @@ async function persistPhotoFrameBuffer(params: {
     ],
   );
 
-  await execute(`UPDATE transfers SET uploaded_count = uploaded_count + 1 WHERE id = ?`, [
-    transferId,
-  ]);
+  await execute(
+    `UPDATE transfers
+     SET uploaded_count = uploaded_count + 1,
+         photo_count = CASE WHEN uploaded_count + 1 > photo_count THEN uploaded_count + 1 ELSE photo_count END,
+         total_size = (SELECT COALESCE(SUM(file_size), 0) FROM photos WHERE transfer_id = ?)
+     WHERE id = ?`,
+    [transferId, transferId],
+  );
 
   const rawPhotoRow = await queryOne<Record<string, unknown>>(
     `SELECT ph.id, ph.transfer_id, ph.room_id, ph.sender_id, ph.original_filename,
@@ -1425,11 +1430,12 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const cntRow = await queryOne<{ cnt: number | string }>(
-        `SELECT COUNT(*) AS cnt FROM photos WHERE transfer_id = ?`,
+      const cntRow = await queryOne<{ cnt: number | string; total_bytes: number | string }>(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(file_size), 0) AS total_bytes FROM photos WHERE transfer_id = ?`,
         [transferId],
       );
       const uploadedActual = Number(cntRow?.cnt ?? 0);
+      const totalBytesActual = Number(cntRow?.total_bytes ?? 0);
       const status =
         uploadedActual === 0
           ? 'failed'
@@ -1439,8 +1445,8 @@ export function createApiRouter(): express.Router {
       const nowIso = new Date().toISOString();
 
       await execute(
-        `UPDATE transfers SET status = ?, uploaded_count = ?, photo_count = ?, completed_at = ? WHERE id = ?`,
-        [status, uploadedActual, uploadedActual, nowIso, transferId],
+        `UPDATE transfers SET status = ?, uploaded_count = ?, photo_count = ?, total_size = ?, completed_at = ? WHERE id = ?`,
+        [status, uploadedActual, uploadedActual, totalBytesActual, nowIso, transferId],
       );
 
       await execute(

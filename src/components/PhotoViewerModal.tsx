@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, Heart, Maximize2, Minimize2, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { decryptPhotoToBlob, triggerBlobDownload } from '../lib/download';
@@ -159,9 +160,11 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
     }
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-black text-white"
+      className="fixed inset-0 z-[100] flex flex-col bg-black text-white"
       role="dialog"
       aria-modal="true"
       aria-label="Fullscreen photo viewer"
@@ -302,6 +305,7 @@ export const PhotoViewerModal: React.FC<PhotoViewerModalProps> = ({
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setConfirmDelete(false)}
       />
-    </div>
+    </div>,
+    document.body,
   );
 };

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import jsQR from 'jsqr';
 import { Camera, ImagePlus, QrCode, X } from 'lucide-react';
 import { normalizePairingCode } from '../lib/validation';
@@ -189,11 +190,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     }
   };
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Scan pairing QR code"
@@ -286,6 +287,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

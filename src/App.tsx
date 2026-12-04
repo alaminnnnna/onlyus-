@@ -24,6 +24,7 @@ import {
   unwrapRoomKey,
 } from './lib/crypto';
 import { RealtimeClient } from './lib/realtime';
+import { type LiveBatchStatus, LiveCameraBatchQueue } from './lib/liveCameraQueue';
 import {
   buildBrowserNotificationPayload,
   type BrowserNotificationPermission,
@@ -31,6 +32,13 @@ import {
   requestBrowserNotificationPermission,
   sendBrowserNotification,
 } from './lib/notifications';
+import {
+  type AppThemeId,
+  getThemeMeta,
+  LEGACY_THEME_STORAGE_KEY,
+  resolveInitialTheme,
+  THEME_PRESET_STORAGE_KEY,
+} from './lib/theme';
 import { parseUnpairedRoute } from './lib/validation';
 import type {
   ActiveWorkflow,
@@ -62,6 +70,8 @@ export default function App() {
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [chatDockHidden, setChatDockHidden] = useState(false);
+  const [partnerTyping, setPartnerTyping] = useState(false);
   const [roomUnlocked, setRoomUnlocked] = useState(true);
   const [hasMorePhotos, setHasMorePhotos] = useState(false);
   const [loadingMorePhotos, setLoadingMorePhotos] = useState(false);
@@ -81,11 +91,14 @@ export default function App() {
       return '/';
     }
   });
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
+  const [themeId, setThemeId] = useState<AppThemeId>(() => {
     try {
-      return window.localStorage.getItem('onlyus_theme') === 'dark';
+      return resolveInitialTheme(
+        window.localStorage.getItem(THEME_PRESET_STORAGE_KEY),
+        window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY),
+      );
     } catch {
-      return false;
+      return 'light';
     }
   });
 
@@ -100,28 +113,46 @@ export default function App() {
   });
 
   const realtimeRef = useRef<RealtimeClient | null>(null);
+  const liveCameraQueueRef = useRef<LiveCameraBatchQueue<SelectedPhotoDraft> | null>(null);
+  const [liveCameraStatus, setLiveCameraStatus] = useState<LiveBatchStatus>({
+    total: 0,
+    uploaded: 0,
+    inFlight: 0,
+    failed: 0,
+    isBusy: false,
+  });
   const lastNotifyTransferRef = useRef<Set<string>>(new Set());
   const lastNotifyCompletedTransferRef = useRef<Set<string>>(new Set());
   const activeTabRef = useRef<AppTab>(activeTab);
   const activeWorkflowRef = useRef<ActiveWorkflow>(activeWorkflow);
   const prevRoomStatusRef = useRef<string | null>(null);
+  const typingClearTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
     activeWorkflowRef.current = activeWorkflow;
     if (activeTab === 'chat' && activeWorkflow === 'none') {
       setUnreadChatCount(0);
+    } else {
+      setChatDockHidden(false);
     }
   }, [activeTab, activeWorkflow]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
+    const meta = getThemeMeta(themeId);
+    document.documentElement.setAttribute('data-theme', themeId);
+    document.documentElement.classList.toggle('dark', meta.isDark);
+    const themeMetaEl = document.querySelector('meta[name="theme-color"]');
+    if (themeMetaEl) {
+      themeMetaEl.setAttribute('content', meta.metaThemeColor);
+    }
     try {
-      window.localStorage.setItem('onlyus_theme', darkMode ? 'dark' : 'light');
+      window.localStorage.setItem(THEME_PRESET_STORAGE_KEY, themeId);
+      window.localStorage.setItem(LEGACY_THEME_STORAGE_KEY, meta.isDark ? 'dark' : 'light');
     } catch {
       // Ignore storage errors
     }
-  }, [darkMode]);
+  }, [themeId]);
 
   const navigateRoute = useCallback((nextPath: string, replace = false) => {
     const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
@@ -417,7 +448,11 @@ export default function App() {
             if (prev.some((item) => item.id === tr.id)) return prev;
             return [tr, ...prev];
           });
-          if (tr.sender_id !== currentUserId && !lastNotifyTransferRef.current.has(tr.id)) {
+          if (
+            tr.sender_id !== currentUserId &&
+            tr.transfer_name !== 'Camera Snap' &&
+            !lastNotifyTransferRef.current.has(tr.id)
+          ) {
             lastNotifyTransferRef.current.add(tr.id);
             addToast(`${tr.sender_name} is sending ${tr.photo_count} photo${tr.photo_count === 1 ? '' : 's'}.`);
           }
@@ -485,6 +520,7 @@ export default function App() {
                 ? {
                     ...tr,
                     uploaded_count: tr.uploaded_count + 1,
+                    photo_count: Math.max(tr.photo_count, tr.uploaded_count + 1),
                     unviewed_count:
                       photo.sender_id !== currentUserId
                         ? (tr.unviewed_count ?? 0) + 1
@@ -527,8 +563,28 @@ export default function App() {
           return;
         }
 
+        if (event === 'partner:typing') {
+          const data = payload as { userId: string; isTyping: boolean };
+          if (data.userId !== currentUserId) {
+            if (typingClearTimerRef.current !== null) {
+              clearTimeout(typingClearTimerRef.current);
+              typingClearTimerRef.current = null;
+            }
+            setPartnerTyping(Boolean(data.isTyping));
+            if (data.isTyping) {
+              typingClearTimerRef.current = window.setTimeout(() => {
+                setPartnerTyping(false);
+              }, 3500);
+            }
+          }
+          return;
+        }
+
         if (event === 'message:created') {
           const msg = payload as ChatMessageRecord;
+          if (msg.sender_id !== currentUserId) {
+            setPartnerTyping(false);
+          }
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
             return [...prev, msg];
@@ -675,68 +731,102 @@ export default function App() {
     addToast(`Deleted ${deletedIds.length} photo${deletedIds.length === 1 ? '' : 's'}.`);
   };
 
-  const handleInstantSendPhoto = useCallback(
-    async (draft: SelectedPhotoDraft) => {
-      if (!roomKey) {
-        addToast('Encryption key not ready yet.', 'error');
-        throw new Error('Encryption key not ready yet.');
-      }
-      const controller = new AbortController();
-      const { transfer } = await api.createTransfer({
-        transferName: 'Quick Snap',
-        photoCount: 1,
-        totalSize: draft.file.size,
-        allowDownload: true,
-        allowZipDownload: true,
-        viewingMode: 'normal',
-        expiresAt: null,
-      });
+  useEffect(() => {
+    if (!roomKey) {
+      liveCameraQueueRef.current = null;
+      return;
+    }
 
-      const prepared = await preparePhotoForUpload(draft.file, false);
-      const photoEnc = await encryptBytesWithRoomKey(
-        roomKey,
-        await prepared.uploadBlob.arrayBuffer(),
-      );
-      let thumbEnc: { ciphertext: Uint8Array; ivB64: string } | null = null;
-      if (prepared.thumbBlob) {
-        thumbEnc = await encryptBytesWithRoomKey(
+    const queue = new LiveCameraBatchQueue<SelectedPhotoDraft>({
+      concurrency: 3,
+      finalizeDelayMs: 1600,
+      createTransfer: async (firstDraft) => {
+        const { transfer } = await api.createTransfer({
+          transferName: 'Camera Snap',
+          photoCount: 1,
+          totalSize: Math.max(1, firstDraft.file.size),
+          allowDownload: true,
+          allowZipDownload: true,
+          viewingMode: 'normal',
+          expiresAt: null,
+        });
+        return transfer.id;
+      },
+      uploadItem: async (transferId, draft, sortOrder) => {
+        const controller = new AbortController();
+        const prepared = await preparePhotoForUpload(draft.file, false);
+        const photoEnc = await encryptBytesWithRoomKey(
           roomKey,
-          await prepared.thumbBlob.arrayBuffer(),
+          await prepared.uploadBlob.arrayBuffer(),
         );
+        let thumbEnc: { ciphertext: Uint8Array; ivB64: string } | null = null;
+        if (prepared.thumbBlob) {
+          thumbEnc = await encryptBytesWithRoomKey(
+            roomKey,
+            await prepared.thumbBlob.arrayBuffer(),
+          );
+        }
+
+        const metadata = {
+          originalFilename: draft.file.name,
+          mimeType: prepared.uploadMime,
+          fileSize: prepared.uploadBlob.size,
+          width: prepared.width,
+          height: prepared.height,
+          sortOrder,
+          caption: null,
+          encryptionMetadata: {
+            alg: 'AES-GCM-256' as const,
+            iv: photoEnc.ivB64,
+            thumbIv: thumbEnc?.ivB64 ?? null,
+          },
+        };
+        const packedFrame = packEncryptedPhotoFrame(
+          metadata,
+          thumbEnc?.ciphertext ?? null,
+          photoEnc.ciphertext,
+        );
+
+        await api.uploadEncryptedPhotoFrame(
+          transferId,
+          packedFrame,
+          controller.signal,
+          () => {},
+        );
+        URL.revokeObjectURL(draft.previewUrl);
+      },
+      completeTransfer: async (transferId) => {
+        await api.completeTransfer(transferId);
+        void loadRoomData();
+      },
+      onStatusChange: (status) => {
+        setLiveCameraStatus(status);
+      },
+      onError: () => {
+        addToast('Could not send one live photo.', 'error');
+      },
+    });
+
+    liveCameraQueueRef.current = queue;
+    return () => {
+      void queue.flush();
+    };
+  }, [roomKey, addToast, loadRoomData]);
+
+  const handleInstantSendPhoto = useCallback(
+    (draft: SelectedPhotoDraft) => {
+      if (!roomKey || !liveCameraQueueRef.current) {
+        addToast('Encryption key not ready yet.', 'error');
+        return;
       }
-
-      const metadata = {
-        originalFilename: draft.file.name,
-        mimeType: prepared.uploadMime,
-        fileSize: prepared.uploadBlob.size,
-        width: prepared.width,
-        height: prepared.height,
-        sortOrder: 0,
-        caption: null,
-        encryptionMetadata: {
-          alg: 'AES-GCM-256' as const,
-          iv: photoEnc.ivB64,
-          thumbIv: thumbEnc?.ivB64 ?? null,
-        },
-      };
-      const packedFrame = packEncryptedPhotoFrame(
-        metadata,
-        thumbEnc?.ciphertext ?? null,
-        photoEnc.ciphertext,
-      );
-
-      await api.uploadEncryptedPhotoFrame(
-        transfer.id,
-        packedFrame,
-        controller.signal,
-        () => {},
-      );
-      await api.completeTransfer(transfer.id);
-      addToast('Photo captured & delivered live.');
-      void loadRoomData();
+      liveCameraQueueRef.current.enqueue(draft);
     },
-    [roomKey, addToast, loadRoomData],
+    [roomKey, addToast],
   );
+
+  const handleFlushLiveCameraBatch = useCallback(() => {
+    void liveCameraQueueRef.current?.flush();
+  }, []);
 
   if (booting) {
     return (
@@ -828,6 +918,8 @@ export default function App() {
       wsConnected={wsConnected}
       unreadInboxCount={unreadInboxCount}
       unreadChatCount={unreadChatCount}
+      hideFloatingDock={activeWorkflow === 'none' && activeTab === 'chat' && chatDockHidden}
+      themeId={themeId}
       toasts={toasts}
       showNotificationPrompt={notificationPermission === 'default' && !notifBannerDismissed}
       onEnableNotifications={() => void handleRequestNotifications()}
@@ -863,7 +955,9 @@ export default function App() {
         />
       ) : activeWorkflow === 'camera' ? (
         <CameraCaptureView
+          liveBatchStatus={liveCameraStatus}
           onInstantSendPhoto={handleInstantSendPhoto}
+          onFlushLiveBatch={handleFlushLiveCameraBatch}
           onAddAndGoToSend={(captured) => {
             setDrafts((prev) => [...prev, ...captured]);
             setActiveWorkflow('send');
@@ -880,11 +974,6 @@ export default function App() {
           recentPhotos={photos}
           onOpenSend={() => setActiveWorkflow('send')}
           onOpenCamera={() => setActiveWorkflow('camera')}
-          onViewTransfer={(tid) => {
-            setActiveTransferFilter(tid);
-            setActiveTab('photos');
-          }}
-          onOpenInbox={() => setActiveTab('inbox')}
           onOpenGallery={() => {
             setActiveTransferFilter(null);
             setActiveTab('photos');
@@ -913,8 +1002,12 @@ export default function App() {
           currentUserId={snapshot.user.id}
           partnerName={partnerName}
           partnerOnline={partnerOnline}
+          partnerTyping={partnerTyping}
+          dockHidden={chatDockHidden}
           roomKey={roomKey}
           messages={messages}
+          onDockHiddenChange={setChatDockHidden}
+          onTypingChange={(typing) => realtimeRef.current?.sendTyping(typing)}
           onMessageSent={(msg) =>
             setMessages((prev) =>
               prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
@@ -924,6 +1017,7 @@ export default function App() {
             setMessages((prev) => prev.filter((m) => m.id !== messageId))
           }
           onOpenCamera={() => setActiveWorkflow('camera')}
+          onOpenSendPhotos={() => setActiveWorkflow('send')}
           onToast={addToast}
         />
       ) : activeTab === 'inbox' ? (
@@ -949,10 +1043,10 @@ export default function App() {
       ) : (
         <SettingsView
           snapshot={snapshot}
-          darkMode={darkMode}
+          themeId={themeId}
           notificationPermission={notificationPermission}
           onRequestNotifications={handleRequestNotifications}
-          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onSelectTheme={setThemeId}
           onProfileUpdated={setSnapshot}
           onLockRoom={() => {
             setRoomUnlocked(false);

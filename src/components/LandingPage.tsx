@@ -28,17 +28,17 @@ interface LandingPageProps {
 const PREVIEW_MEMORIES = [
   {
     id: 'm1',
-    title: 'Coastal walk at dusk',
+    title: 'Golden hour · Holding hands',
     meta: 'From Maya · Just now · 12.4 MB',
-    image: '/src/assets/images/landing_evening_walk_1795843748606.jpg',
-    alt: 'Couple walking along a sunlit coastal promenade at dusk',
+    image: '/assets/aistudio/6081183da1349dcc6709ced92e8c4dfa_61aaf8a9.jpg',
+    alt: 'Couple standing close holding hands in warm golden light',
   },
   {
     id: 'm2',
-    title: 'Morning coffee & prints',
+    title: 'Close together · Late night',
     meta: 'From Liam · 4m ago · 8.9 MB',
-    image: '/src/assets/images/landing_prints_table_1795843748479.jpg',
-    alt: 'Matte photo prints resting beside a glass vase on travertine',
+    image: '/assets/aistudio/2bc2dbcbd68a65ce451b47b62cc1630a_a38b83e7.jpg',
+    alt: 'Intimate close-up of two partners looking side by side',
   },
 ];
 
@@ -59,13 +59,13 @@ const DEMO_TABS: Record<
     metric: '14 Favorites',
   },
   chat: {
-    kicker: 'Private Chat',
+    kicker: 'Inbox',
     title: 'Encrypted 1:1 Notes',
     summary: 'Slide across the floating liquid-glass bar and message live with zero server visibility.',
     metric: 'Live E2EE',
   },
   inbox: {
-    kicker: 'Live Inbox',
+    kicker: 'Notification',
     title: 'Weekend at Big Sur',
     summary: '18 full-resolution frames delivered live without refreshing.',
     metric: '100% Delivered',
@@ -324,11 +324,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRoute }) => 
                   </div>
                 ) : (
                   <img
-                    src="/src/assets/images/landing_hero_moments_1795843747744.jpg"
-                    alt="Sunlit cafe table with a 35mm rangefinder camera, espresso cups, and printed photographs"
+                    src="/assets/aistudio/313179507ebdc1ae60db9838a90ce3b0_8cfd7f95.jpg"
+                    alt="Couple embracing beside calm water as the sun sets"
                     referrerPolicy="no-referrer"
                     onError={() => markBroken('hero')}
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-cover object-[center_55%]"
                   />
                 )}
                 <div
@@ -509,8 +509,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRoute }) => 
                   </div>
                 ) : (
                   <img
-                    src="/src/assets/images/landing_evening_walk_1795843748606.jpg"
-                    alt="Two partners walking together along a calm coastal promenade at sunset"
+                    src="/assets/aistudio/2bc2dbcbd68a65ce451b47b62cc1630a_a38b83e7.jpg"
+                    alt="Close-up portrait of two partners side by side"
                     referrerPolicy="no-referrer"
                     onError={() => markBroken('walk')}
                     className="h-full w-full object-cover"
@@ -599,8 +599,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRoute }) => 
                   </div>
                 ) : (
                   <img
-                    src="/src/assets/images/landing_prints_table_1795843748479.jpg"
-                    alt="Cotton photo prints and glass vase on a travertine table in morning window light"
+                    src="/assets/aistudio/6081183da1349dcc6709ced92e8c4dfa_61aaf8a9.jpg"
+                    alt="Two partners holding hands in warm film tones"
                     referrerPolicy="no-referrer"
                     onError={() => markBroken('prints')}
                     className="aspect-[4/3] h-full w-full object-cover lg:aspect-auto"

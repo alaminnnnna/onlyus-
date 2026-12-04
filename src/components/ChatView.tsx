@@ -5,14 +5,22 @@ import {
   Check,
   Copy,
   Heart,
-  Lock,
+  ImagePlus,
+  Reply,
   Send,
   Smile,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { api } from '../lib/api';
+import {
+  type ChatReplyPreview,
+  computeNextChatDockHidden,
+  decodeChatEnvelope,
+  encodeChatEnvelope,
+} from '../lib/chatFormat';
 import { decryptTextWithRoomKey, encryptTextWithRoomKey } from '../lib/crypto';
 import { triggerHaptic } from '../lib/haptics';
 import { formatRelativeTime } from '../lib/validation';
@@ -21,16 +29,22 @@ import type { ChatMessageRecord } from '../types';
 interface ChatViewProps {
   currentUserId: string;
   partnerName: string;
-  partnerOnline: boolean;
+  partnerOnline?: boolean;
+  partnerTyping?: boolean;
+  dockHidden?: boolean;
   roomKey: CryptoKey | null;
   messages: ChatMessageRecord[];
+  onDockHiddenChange?: (hidden: boolean) => void;
+  onTypingChange?: (isTyping: boolean) => void;
   onMessageSent: (msg: ChatMessageRecord) => void;
   onMessageDeleted: (messageId: string) => void;
   onOpenCamera: () => void;
+  onOpenSendPhotos?: () => void;
   onToast: (message: string, tone?: 'info' | 'error') => void;
 }
 
 const QUICK_EMOJIS = ['❤️', '🥰', '😂', '🥹', '✨', '🔥', '😘', '📸', '🫶', '🌙'];
+const REACTION_EMOJIS = ['❤️', '😂', '🥹', '🔥', '🫶'];
 const STARTER_PROMPTS = ['Hey there ❤️', 'Miss you', 'Sending a snap 📸', 'How’s your day? ✨'];
 
 function formatDayLabel(iso: string): string {
@@ -52,25 +66,42 @@ function formatDayLabel(iso: string): string {
 export const ChatView: React.FC<ChatViewProps> = ({
   currentUserId,
   partnerName,
-  partnerOnline,
+  partnerTyping = false,
+  dockHidden = false,
   roomKey,
   messages,
+  onDockHiddenChange,
+  onTypingChange,
   onMessageSent,
   onMessageDeleted,
   onOpenCamera,
+  onOpenSendPhotos,
   onToast,
 }) => {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [showEmojis, setShowEmojis] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<ChatReplyPreview | null>(null);
+  const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
   const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
-  const [heartedIds, setHeartedIds] = useState<Record<string, boolean>>({});
+  const [reactionsMap, setReactionsMap] = useState<Record<string, string>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [composerScrollable, setComposerScrollable] = useState(false);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const dockHiddenRef = useRef(dockHidden);
+  const typingTimerRef = useRef<number | null>(null);
+  const sentTypingTrueRef = useRef(false);
+  const programmaticScrollUntilRef = useRef(0);
+
+  useEffect(() => {
+    dockHiddenRef.current = dockHidden;
+  }, [dockHidden]);
 
   useEffect(() => {
     if (!roomKey || messages.length === 0) return;
@@ -105,17 +136,89 @@ export const ChatView: React.FC<ChatViewProps> = ({
   }, [messages, roomKey, decryptedMap]);
 
   useEffect(() => {
+    programmaticScrollUntilRef.current = Date.now() + 600;
     listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length]);
+  }, [messages.length, partnerTyping]);
+
+  // Smoothly auto-adjust floating dock state when typing or blurring
+  useEffect(() => {
+    if (!onDockHiddenChange) return;
+    const shouldHide = inputFocused || text.trim().length > 0;
+    onDockHiddenChange(shouldHide);
+  }, [inputFocused, text, onDockHiddenChange]);
+
+  // Auto-resize multi-line composer textarea cleanly without spurious scrollbar line
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(el.scrollHeight, 112);
+    el.style.height = `${nextHeight}px`;
+    setComposerScrollable(el.scrollHeight > 112);
+  }, [text]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current !== null) {
+        clearTimeout(typingTimerRef.current);
+      }
+      if (sentTypingTrueRef.current) {
+        onTypingChange?.(false);
+      }
+    };
+  }, [onTypingChange]);
+
+  const notifyTypingActivity = (hasValue: boolean) => {
+    if (!onTypingChange) return;
+    if (typingTimerRef.current !== null) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+
+    if (!hasValue) {
+      if (sentTypingTrueRef.current) {
+        sentTypingTrueRef.current = false;
+        onTypingChange(false);
+      }
+      return;
+    }
+
+    if (!sentTypingTrueRef.current) {
+      sentTypingTrueRef.current = true;
+      onTypingChange(true);
+    }
+    typingTimerRef.current = window.setTimeout(() => {
+      sentTypingTrueRef.current = false;
+      onTypingChange(false);
+    }, 2200);
+  };
 
   const handleScroll = () => {
     const el = feedRef.current;
     if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const currentTop = el.scrollTop;
+    const deltaY = currentTop - lastScrollTopRef.current;
+    lastScrollTopRef.current = currentTop;
+
+    const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight;
     setShowScrollBottom(distanceFromBottom > 140);
+
+    const isUserScroll = Date.now() > programmaticScrollUntilRef.current;
+    const isScrollable = el.scrollHeight - el.clientHeight > 80;
+    if (onDockHiddenChange && isUserScroll && isScrollable && Math.abs(deltaY) > 2) {
+      const nextHidden = computeNextChatDockHidden({
+        inputFocused,
+        hasDraftText: text.trim().length > 0,
+        scrollDeltaY: deltaY,
+        prevHidden: dockHiddenRef.current,
+      });
+      if (nextHidden !== dockHiddenRef.current) {
+        onDockHiddenChange(nextHidden);
+      }
+    }
   };
 
-  const sendRawText = async (content: string) => {
+  const sendRawText = async (content: string, reply?: ChatReplyPreview | null) => {
     const trimmed = content.trim();
     if (!trimmed || sending) return;
     if (!roomKey) {
@@ -124,29 +227,40 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
 
     setSending(true);
+    setText('');
+    setReplyTarget(null);
+    setShowEmojis(false);
+    notifyTypingActivity(false);
+    triggerHaptic(8);
+    if (!inputFocused) {
+      onDockHiddenChange?.(false);
+    }
+
     try {
-      const { ciphertextB64, ivB64 } = await encryptTextWithRoomKey(roomKey, trimmed);
-      setText('');
-      setShowEmojis(false);
-      triggerHaptic(8);
+      const payloadPlain = encodeChatEnvelope(trimmed, reply);
+      const { ciphertextB64, ivB64 } = await encryptTextWithRoomKey(roomKey, payloadPlain);
+
       const res = await api.sendMessage({ ciphertext: ciphertextB64, iv: ivB64 });
-      setDecryptedMap((prev) => ({ ...prev, [res.message.id]: trimmed }));
+      setDecryptedMap((prev) => ({ ...prev, [res.message.id]: payloadPlain }));
       onMessageSent(res.message);
     } catch (err) {
+      setText(trimmed);
+      if (reply) setReplyTarget(reply);
       onToast(err instanceof Error ? err.message : 'Could not send message.', 'error');
     } finally {
       setSending(false);
     }
   };
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await sendRawText(text);
+  const handleSend = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    await sendRawText(text, replyTarget);
   };
 
   const handleDelete = async (messageId: string) => {
     try {
       triggerHaptic(6);
+      setActiveActionMsgId(null);
       await api.deleteMessage(messageId);
       onMessageDeleted(messageId);
     } catch {
@@ -159,15 +273,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
       await navigator.clipboard.writeText(body);
       triggerHaptic(6);
       setCopiedMsgId(msgId);
+      setActiveActionMsgId(null);
       window.setTimeout(() => setCopiedMsgId((curr) => (curr === msgId ? null : curr)), 1600);
     } catch {
       // Clipboard blocked
     }
   };
 
-  const toggleHeartReaction = (msgId: string) => {
+  const setReaction = (msgId: string, emoji: string) => {
     triggerHaptic(10);
-    setHeartedIds((prev) => ({ ...prev, [msgId]: !prev[msgId] }));
+    setReactionsMap((prev) => ({
+      ...prev,
+      [msgId]: prev[msgId] === emoji ? '' : emoji,
+    }));
+    setActiveActionMsgId(null);
   };
 
   const groupedMessages = useMemo(() => {
@@ -191,70 +310,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
     });
   }, [messages, currentUserId]);
 
-  const partnerInitial = (partnerName || 'P').trim().charAt(0).toUpperCase();
-
   return (
     <div
       data-testid="chat-fullpage-view"
-      className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-white pb-[76px] dark:bg-[#0B0B0F] md:pb-0"
+      className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden"
     >
-      {/* Subtle Ambient Top Glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 h-48 w-96 -translate-x-1/2 rounded-full bg-[#B83B52]/[0.05] blur-3xl dark:bg-[#F4607E]/[0.08]"
-      />
-
-      {/* Full-Width Partner Header */}
-      <header className="relative z-10 border-b border-[#E9E6E1]/90 bg-white/90 px-4 py-3 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#101016]/90 sm:px-6">
-        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#B83B52] to-[#8C263B] font-display text-base font-semibold text-white shadow-xs dark:from-[#F4607E] dark:to-[#C83D5C] dark:text-[#09090B]">
-              {partnerInitial}
-              <span
-                className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-[#101016] ${
-                  partnerOnline ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-600'
-                }`}
-                aria-hidden="true"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="truncate font-display text-lg font-semibold leading-tight text-[#161413] dark:text-[#F5F5F7]">
-                  {partnerName}
-                </h1>
-                {partnerOnline && (
-                  <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                    Online
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] text-[#66615C] dark:text-[#9898A2]">
-                <Lock className="h-3 w-3 text-[#B83B52] dark:text-[#F4607E]" />
-                <span>Private 1:1 E2EE · {messages.length} {messages.length === 1 ? 'note' : 'notes'}</span>
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic(8);
-              onOpenCamera();
-            }}
-            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#B83B52]/25 bg-[#B83B52]/[0.07] px-3 text-xs font-semibold text-[#B83B52] transition-colors hover:bg-[#B83B52]/[0.14] dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.12] dark:text-[#F4607E] dark:hover:bg-[#F4607E]/[0.2]"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Instant snap</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Full-Width Messages Feed */}
+      {/* Full-Width Messages Feed (continuous glass backdrop behind floating composer & dock) */}
       <div
         ref={feedRef}
         onScroll={handleScroll}
-        className="relative flex-1 overflow-y-auto bg-gradient-to-b from-[#FAF9F7]/75 via-[#FCFBFA] to-[#FAF9F7]/50 px-4 py-4 dark:from-[#0B0B0F] dark:via-[#0F0F15] dark:to-[#0C0C11] sm:px-6"
+        onClick={() => {
+          if (activeActionMsgId) setActiveActionMsgId(null);
+          if (document.activeElement === textareaRef.current) {
+            textareaRef.current?.blur();
+          }
+        }}
+        className={`relative flex-1 overflow-y-auto px-4 pt-5 transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-6 ${
+          dockHidden ? 'pb-24 md:pb-24' : 'pb-[148px] md:pb-24'
+        }`}
       >
         {messages.length === 0 ? (
           <div className="mx-auto flex h-full max-w-4xl flex-col items-center justify-center px-4 text-center">
@@ -285,8 +358,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <div className="mx-auto w-full max-w-4xl space-y-1">
             {groupedMessages.map(
               ({ msg, isMine, isGroupStart, isGroupEnd, showDayDivider, dayLabel }) => {
-                const bodyText = decryptedMap[msg.id] ?? 'Decrypting...';
-                const hearted = Boolean(heartedIds[msg.id]);
+                const rawPlain = decryptedMap[msg.id] ?? 'Decrypting...';
+                const decoded = decodeChatEnvelope(rawPlain);
+                const reaction = reactionsMap[msg.id] || '';
+                const showActions = activeActionMsgId === msg.id;
 
                 const bubbleCorners = isMine
                   ? `${isGroupStart ? 'rounded-t-2xl' : 'rounded-t-md'} ${
@@ -315,29 +390,96 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       }`}
                     >
                       <div
-                        className={`flex max-w-[84%] items-end gap-1.5 sm:max-w-[74%] ${
-                          isMine ? 'flex-row' : 'flex-row-reverse'
+                        className={`flex max-w-[85%] flex-col gap-1.5 sm:max-w-[74%] ${
+                          isMine ? 'items-end' : 'items-start'
                         }`}
                       >
-                        {/* Subtle hover/focus action pill */}
-                        <div className="mb-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-[#E9E6E1] bg-white/95 p-0.5 shadow-xs group-hover:inline-flex dark:border-white/[0.1] dark:bg-[#19191F]">
+                        {/* Message Bubble */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveActionMsgId((curr) => (curr === msg.id ? null : msg.id));
+                          }}
+                          onDoubleClick={() => setReaction(msg.id, '❤️')}
+                          className={`relative cursor-pointer select-text break-words px-4 py-2.5 text-left text-[14.5px] leading-relaxed shadow-2xs ${bubbleCorners} ${
+                            isMine
+                              ? 'theme-bubble-mine'
+                              : 'theme-bubble-partner border'
+                          }`}
+                        >
+                          {decoded.replyTo && (
+                            <span
+                              className={`mb-1.5 block rounded-lg border-l-2 px-2.5 py-1 text-xs ${
+                                isMine
+                                  ? 'border-white/50 bg-white/10 text-white/85 dark:border-[#09090B]/40 dark:bg-black/10 dark:text-[#09090B]/80'
+                                  : 'border-[#B83B52] bg-[#FAF9F7] text-[#66615C] dark:border-[#F4607E] dark:bg-white/[0.06] dark:text-[#B4B4BE]'
+                              }`}
+                            >
+                              <span className="block font-semibold">{decoded.replyTo.senderName}</span>
+                              <span className="line-clamp-1">{decoded.replyTo.snippet}</span>
+                            </span>
+                          )}
+
+                          <span className="whitespace-pre-wrap">{decoded.text}</span>
+
+                          {reaction && (
+                            <motion.span
+                              initial={{ scale: 0.5 }}
+                              animate={{ scale: 1 }}
+                              transition={{ type: 'spring', stiffness: 520, damping: 20 }}
+                              className={`absolute -bottom-2 ${
+                                isMine ? 'left-2' : 'right-2'
+                              } inline-flex items-center justify-center rounded-full border border-[#E9E6E1] bg-white px-1.5 py-0.5 text-[10px] shadow-xs dark:border-white/[0.12] dark:bg-[#22222C]`}
+                            >
+                              {reaction}
+                            </motion.span>
+                          )}
+                        </button>
+
+                        {/* Hover / Tap Quick Actions Pill (stacked cleanly below bubble) */}
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className={`shrink-0 items-center gap-0.5 rounded-full border border-[#E9E6E1] bg-white/95 p-0.5 shadow-sm backdrop-blur-md dark:border-white/[0.1] dark:bg-[#19191F] ${
+                            showActions ? 'inline-flex' : 'hidden group-hover:inline-flex'
+                          }`}
+                        >
+                          {REACTION_EMOJIS.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => setReaction(msg.id, emoji)}
+                              aria-label={`React with ${emoji}`}
+                              className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-xs transition-transform hover:scale-125 ${
+                                reaction === emoji ? 'bg-[#B83B52]/12 dark:bg-[#F4607E]/20' : ''
+                              }`}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                          <span className="mx-0.5 h-3.5 w-px bg-[#E9E6E1] dark:bg-white/[0.1]" />
                           <button
                             type="button"
-                            onClick={() => toggleHeartReaction(msg.id)}
-                            aria-label="React with heart"
-                            className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                              hearted
-                                ? 'text-[#B83B52] dark:text-[#F4607E]'
-                                : 'text-[#9898A2] hover:text-[#B83B52] dark:hover:text-[#F4607E]'
-                            }`}
+                            onClick={() => {
+                              triggerHaptic(6);
+                              setReplyTarget({
+                                id: msg.id,
+                                senderName: isMine ? 'You' : partnerName,
+                                snippet: decoded.text.slice(0, 120),
+                              });
+                              setActiveActionMsgId(null);
+                              textareaRef.current?.focus();
+                            }}
+                            aria-label="Reply to message"
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#76706A] transition-colors hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
                           >
-                            <Heart className={`h-3 w-3 ${hearted ? 'fill-current' : ''}`} />
+                            <Reply className="h-3 w-3" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleCopyMessage(msg.id, bodyText)}
+                            onClick={() => void handleCopyMessage(msg.id, decoded.text)}
                             aria-label="Copy message"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#9898A2] transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7]"
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#76706A] transition-colors hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
                           >
                             {copiedMsgId === msg.id ? (
                               <Check className="h-3 w-3 text-emerald-500" />
@@ -350,34 +492,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               type="button"
                               onClick={() => void handleDelete(msg.id)}
                               aria-label="Delete message"
-                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#9898A2] transition-colors hover:text-red-500"
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[#76706A] transition-colors hover:text-red-500"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
-                          )}
-                        </div>
-
-                        {/* Message Bubble */}
-                        <div
-                          onDoubleClick={() => toggleHeartReaction(msg.id)}
-                          className={`relative select-text break-words px-4 py-2.5 text-[14.5px] leading-relaxed shadow-2xs ${bubbleCorners} ${
-                            isMine
-                              ? 'bg-gradient-to-br from-[#1B1817] to-[#12100F] text-white dark:from-[#F5F5F7] dark:to-[#E4E4EA] dark:text-[#09090B]'
-                              : 'border border-[#E9E6E1] bg-white text-[#161413] dark:border-white/[0.09] dark:bg-[#191921] dark:text-[#F5F5F7]'
-                          }`}
-                        >
-                          {bodyText}
-                          {hearted && (
-                            <motion.span
-                              initial={{ scale: 0.5 }}
-                              animate={{ scale: 1 }}
-                              transition={{ type: 'spring', stiffness: 520, damping: 20 }}
-                              className={`absolute -bottom-2 ${
-                                isMine ? 'left-2' : 'right-2'
-                              } inline-flex items-center justify-center rounded-full border border-[#E9E6E1] bg-white px-1.5 py-0.5 text-[10px] shadow-xs dark:border-white/[0.12] dark:bg-[#22222C]`}
-                            >
-                              ❤️
-                            </motion.span>
                           )}
                         </div>
                       </div>
@@ -385,7 +503,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       {isGroupEnd && (
                         <span
                           className={`px-1 text-[10px] text-[#8A847E] dark:text-[#8E8E98] ${
-                            hearted ? 'mt-2.5' : 'mt-1'
+                            reaction ? 'mt-2.5' : 'mt-1'
                           }`}
                         >
                           {formatRelativeTime(msg.created_at)}
@@ -396,6 +514,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 );
               },
             )}
+
+            {/* Live Partner Typing Bubble */}
+            <AnimatePresence>
+              {partnerTyping && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  transition={{ duration: 0.18 }}
+                  className="mt-2 flex items-center gap-2"
+                >
+                  <div className="inline-flex items-center gap-1 rounded-2xl border border-[#E9E6E1] bg-white px-3.5 py-2.5 shadow-2xs dark:border-white/[0.09] dark:bg-[#191921]">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#B83B52] [animation-delay:0ms] dark:bg-[#F4607E]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#B83B52] [animation-delay:140ms] dark:bg-[#F4607E]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[#B83B52] [animation-delay:280ms] dark:bg-[#F4607E]" />
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         )}
         <div ref={listEndRef} />
@@ -418,83 +555,179 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* Expandable Quick Emoji Strip */}
-      <AnimatePresence>
-        {showEmojis && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="overflow-hidden border-t border-[#E9E6E1]/80 bg-[#FAF9F7] px-4 py-2 dark:border-white/[0.08] dark:bg-[#0D0D11] sm:px-6"
-          >
-            <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-1 overflow-x-auto">
-              {QUICK_EMOJIS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(5);
-                    setText((prev) => `${prev}${emoji}`);
-                    inputRef.current?.focus();
-                  }}
-                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-lg transition-transform hover:scale-115 hover:bg-white active:scale-90 dark:hover:bg-[#1E1E26]"
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Full-Width Composer Bar */}
-      <form
-        onSubmit={handleSend}
-        className="relative z-10 border-t border-[#E9E6E1] bg-white/95 px-3 py-2.5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#101016]/95 sm:px-6"
+      {/* Floating Optical Glass Composer Stack (glides smoothly above floating dock on mobile) */}
+      <div
+        className={`pointer-events-none fixed inset-x-0 bottom-0 z-20 px-2.5 transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-6 ${
+          dockHidden ? 'pb-3 md:pb-4' : 'pb-[74px] md:pb-4'
+        }`}
       >
-        <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
+        {/* Quote-Reply Preview Pill */}
+        <AnimatePresence>
+          {replyTarget && (
+            <motion.div
+              initial={{ height: 0, opacity: 0, y: 6 }}
+              animate={{ height: 'auto', opacity: 1, y: 0 }}
+              exit={{ height: 0, opacity: 0, y: 6 }}
+              transition={{ duration: 0.16 }}
+              data-testid="chat-reply-banner"
+              className="pointer-events-auto mx-auto mb-2 w-full max-w-4xl overflow-hidden rounded-2xl border px-3.5 py-2 liquid-dock-shell"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 border-l-2 border-[#B83B52] pl-2.5 dark:border-[#F4607E]">
+                  <p className="text-[11px] font-semibold text-[#B83B52] dark:text-[#F4607E]">
+                    Replying to {replyTarget.senderName}
+                  </p>
+                  <p className="theme-muted-text truncate text-xs">
+                    {replyTarget.snippet}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyTarget(null)}
+                  aria-label="Cancel reply"
+                  className="theme-muted-text flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Expandable Quick Emoji Pill */}
+        <AnimatePresence>
+          {showEmojis && (
+            <motion.div
+              initial={{ height: 0, opacity: 0, y: 6 }}
+              animate={{ height: 'auto', opacity: 1, y: 0 }}
+              exit={{ height: 0, opacity: 0, y: 6 }}
+              transition={{ duration: 0.16 }}
+              className="pointer-events-auto mx-auto mb-2 w-full max-w-4xl overflow-hidden rounded-2xl border px-2 py-1.5 liquid-dock-shell sm:px-3 sm:py-2"
+            >
+              <div className="flex items-center justify-between gap-0.5 sm:gap-1">
+                {QUICK_EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      triggerHaptic(5);
+                      setText((prev) => `${prev}${emoji}`);
+                      textareaRef.current?.focus();
+                    }}
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[17px] transition-transform hover:scale-115 hover:bg-black/5 active:scale-90 dark:hover:bg-white/10 sm:h-9 sm:w-9 sm:text-lg"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Floating Liquid-Glass Composer Capsule */}
+        <form
+          onSubmit={handleSend}
+          className="liquid-dock-shell pointer-events-auto relative mx-auto w-full max-w-4xl rounded-[28px] border px-2 py-1.5 sm:px-3 sm:py-2"
+        >
+          <div className="flex w-full items-end gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(8);
+                onOpenCamera();
+              }}
+              aria-label="Open camera for instant snap"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#B83B52] transition-colors hover:bg-[#B83B52]/10 dark:text-[#F4607E] dark:hover:bg-[#F4607E]/15"
+            >
+              <Camera className="h-5 w-5" />
+            </button>
+
+            {onOpenSendPhotos && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(6);
+                  onOpenSendPhotos();
+                }}
+                aria-label="Send photos from device"
+                className="hidden h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#66615C] transition-colors hover:bg-black/5 hover:text-[#161413] dark:text-[#9898A2] dark:hover:bg-white/10 dark:hover:text-[#F5F5F7] sm:flex"
+              >
+                <ImagePlus className="h-5 w-5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                triggerHaptic(6);
+                setShowEmojis((v) => !v);
+              }}
+              aria-label="Toggle quick emojis"
+              className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                showEmojis
+                  ? 'bg-[#B83B52]/12 text-[#B83B52] dark:bg-[#F4607E]/18 dark:text-[#F4607E]'
+                  : 'text-[#66615C] hover:bg-black/5 hover:text-[#161413] dark:text-[#9898A2] dark:hover:bg-white/10 dark:hover:text-[#F5F5F7]'
+              }`}
+            >
+              <Smile className="h-5 w-5" />
+            </button>
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              maxLength={2000}
+              value={text}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setText(nextVal);
+                notifyTypingActivity(nextVal.trim().length > 0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={`Message ${partnerName}...`}
+              aria-label="Write an encrypted message"
+              data-testid="chat-message-input"
+              className={`theme-composer-input max-h-28 min-h-[40px] flex-1 resize-none rounded-2xl border px-3.5 py-2 text-sm leading-[1.35] outline-none transition-colors focus:border-[#B83B52] dark:focus:border-[#F4607E] ${
+                composerScrollable ? 'overflow-y-auto' : 'overflow-hidden'
+              }`}
+            />
+
+            <motion.button
+              type="submit"
+              disabled={!text.trim() || sending || !roomKey}
+              onMouseDown={(e) => e.preventDefault()}
+              whileTap={{ scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              aria-label="Send message"
+              data-testid="chat-send-button"
+              className="theme-accent-bg flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full shadow-xs transition-opacity hover:opacity-90 disabled:opacity-35"
+            >
+              {text.trim() ? <Send className="h-4 w-4" /> : <Heart className="h-4 w-4" />}
+            </motion.button>
+          </div>
+        </form>
+
+        {/* Subtle bottom pill handle when dock is tucked away */}
+        {dockHidden && !inputFocused && onDockHiddenChange && (
           <button
             type="button"
-            onClick={() => {
-              triggerHaptic(6);
-              setShowEmojis((v) => !v);
-            }}
-            aria-label="Toggle quick emojis"
-            className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
-              showEmojis
-                ? 'bg-[#B83B52]/12 text-[#B83B52] dark:bg-[#F4607E]/18 dark:text-[#F4607E]'
-                : 'text-[#66615C] hover:bg-[#F3F0EC] hover:text-[#161413] dark:text-[#9898A2] dark:hover:bg-[#1F1F26] dark:hover:text-[#F5F5F7]'
-            }`}
+            onClick={() => onDockHiddenChange(false)}
+            aria-label="Show navigation bar"
+            data-testid="chat-reveal-dock-handle"
+            className="pointer-events-auto mx-auto mt-1 flex h-3 w-16 cursor-pointer items-center justify-center md:hidden"
           >
-            <Smile className="h-5 w-5" />
+            <span className="h-1 w-9 rounded-full bg-black/20 dark:bg-white/25" />
           </button>
-
-          <input
-            ref={inputRef}
-            type="text"
-            maxLength={2000}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={`Message ${partnerName}...`}
-            aria-label="Write an encrypted message"
-            data-testid="chat-message-input"
-            className="min-h-[44px] flex-1 rounded-full border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-sm text-[#161413] outline-none transition-colors placeholder:text-[#8E8882] focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#191921] dark:text-[#F5F5F7] dark:placeholder:text-[#767682] dark:focus:border-[#F4607E] dark:focus:bg-[#1E1E28]"
-          />
-
-          <motion.button
-            type="submit"
-            disabled={!text.trim() || sending || !roomKey}
-            whileTap={{ scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-            aria-label="Send message"
-            data-testid="chat-send-button"
-            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#B83B52] text-white shadow-xs transition-opacity hover:bg-[#9F2E43] disabled:opacity-35 dark:bg-[#F4607E] dark:text-[#09090B] dark:hover:bg-[#FF7591]"
-          >
-            <Send className="h-4 w-4" />
-          </motion.button>
-        </div>
-      </form>
+        )}
+      </div>
     </div>
   );
 };

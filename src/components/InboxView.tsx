@@ -110,16 +110,16 @@ export const InboxView: React.FC<InboxViewProps> = ({
   return (
     <div className="animate-fade-up space-y-5">
       <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight">Inbox</h1>
+        <h1 className="font-display text-2xl font-semibold tracking-tight">Notification</h1>
         <p className="mt-0.5 text-xs text-[#66615C] dark:text-[#9898A2]">
-          Incoming and sent photo batches update live without refreshing.
+          Incoming and sent photo batch alerts update live without refreshing.
         </p>
       </div>
 
       {transfers.length === 0 ? (
-        <div className="rounded-2xl border border-[#E9E6E1] bg-white px-6 py-12 text-center dark:border-white/[0.09] dark:bg-[#121216]">
-          <p className="text-sm text-[#66615C] dark:text-[#9898A2]">
-            Your private inbox is empty.
+        <div className="theme-surface theme-muted-text rounded-2xl border px-6 py-12 text-center">
+          <p className="text-sm">
+            No notifications yet.
           </p>
         </div>
       ) : (
@@ -135,16 +135,16 @@ export const InboxView: React.FC<InboxViewProps> = ({
             return (
               <div
                 key={tr.id}
-                className="rounded-2xl border border-[#E9E6E1] bg-white p-4 shadow-xs transition-colors dark:border-white/[0.09] dark:bg-[#121216] sm:p-5"
+                className="theme-surface rounded-2xl border p-4 transition-colors sm:p-5"
               >
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2">
-                      <h2 className="truncate text-base font-semibold text-[#161413] dark:text-[#F5F5F7]">
+                      <h2 className="truncate text-base font-semibold">
                         {tr.transfer_name || 'Private photos'}
                       </h2>
                       {isNew && (
-                        <span className="font-mono text-xs font-semibold text-[#B83B52] dark:text-[#E1566E]">
+                        <span className="theme-accent-text font-mono text-xs font-semibold">
                           New
                         </span>
                       )}
@@ -193,7 +193,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onViewTransfer(tr.id)}
-                        className="min-h-[42px] rounded-xl bg-[#161413] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+                        className="theme-primary-btn min-h-[42px] cursor-pointer rounded-xl px-4 text-xs font-semibold transition-opacity hover:opacity-90"
                       >
                         View
                       </button>
@@ -203,7 +203,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                           type="button"
                           disabled={Boolean(zipStatus) || tr.photo_count === 0}
                           onClick={() => void handleDownloadAll(tr)}
-                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3.5 text-xs font-medium text-[#161413] hover:bg-[#F3F0EC] disabled:opacity-50 dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#27262C]"
+                          className="theme-surface-alt inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 text-xs font-medium hover:opacity-85 disabled:opacity-50"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>{zipStatus || 'Download All'}</span>

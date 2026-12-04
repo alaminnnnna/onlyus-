@@ -2,6 +2,7 @@ import React from 'react';
 import { Bell, Plus, WifiOff, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import type { AppThemeId } from '../lib/theme';
 import type { ActiveWorkflow, AppTab } from '../types';
 import { FloatingTabBar } from './FloatingTabBar';
 
@@ -19,6 +20,8 @@ interface AppLayoutProps {
   wsConnected: boolean;
   unreadInboxCount: number;
   unreadChatCount?: number;
+  hideFloatingDock?: boolean;
+  themeId?: AppThemeId;
   toasts: ToastItem[];
   showNotificationPrompt?: boolean;
   onEnableNotifications?: () => void;
@@ -37,6 +40,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   wsConnected,
   unreadInboxCount,
   unreadChatCount = 0,
+  hideFloatingDock = false,
+  themeId = 'light',
   toasts,
   showNotificationPrompt = false,
   onEnableNotifications,
@@ -49,12 +54,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   const isOnline = useOnlineStatus();
 
   const isFullPageChat = activeWorkflow === 'none' && activeTab === 'chat';
+  const isFullScreenCamera = activeWorkflow === 'camera';
+  const isLiquidGlass = themeId === 'liquid-glass';
+  const isMidnightGlass = themeId === 'midnight-glass';
 
   const navItems: Array<{ id: AppTab; label: string }> = [
     { id: 'home', label: 'Home' },
     { id: 'photos', label: 'Photos' },
-    { id: 'chat', label: 'Chat' },
-    { id: 'inbox', label: 'Inbox' },
+    { id: 'chat', label: 'Inbox' },
+    { id: 'inbox', label: 'Notification' },
     { id: 'settings', label: 'Settings' },
   ];
 
@@ -62,20 +70,55 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
     <div
       className={
         isFullPageChat
-          ? 'flex h-[100dvh] flex-col overflow-hidden bg-white text-[#161413] dark:bg-[#0B0B0F] dark:text-[#F5F5F7]'
-          : 'min-h-screen bg-[#FAF9F7] text-[#161413] dark:bg-[#09090B] dark:text-[#F5F5F7]'
+          ? 'theme-canvas relative flex h-[100dvh] flex-col overflow-hidden'
+          : 'theme-canvas relative min-h-screen'
       }
     >
-      {/* Desktop 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#E9E6E1] bg-white/95 backdrop-blur-md dark:border-white/[0.08] dark:bg-[#121216]/90">
+      {/* Apple Liquid Glass Ambient Prismatic Mesh Canvas (refraction depth behind translucent surfaces) */}
+      {(isLiquidGlass || isMidnightGlass) && (
+        <div
+          aria-hidden="true"
+          data-testid="liquid-glass-backdrop"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+        >
+          <div
+            className="absolute -left-[12%] -top-[14%] h-[58vh] w-[62vw] rounded-full blur-[95px]"
+            style={{
+              background: isLiquidGlass
+                ? 'radial-gradient(circle, rgba(147, 197, 253, 0.52) 0%, rgba(186, 230, 253, 0.24) 60%, transparent 100%)'
+                : 'radial-gradient(circle, rgba(56, 189, 248, 0.18) 0%, rgba(99, 102, 241, 0.12) 60%, transparent 100%)',
+            }}
+          />
+          <div
+            className="absolute -right-[10%] top-[18%] h-[52vh] w-[54vw] rounded-full blur-[100px]"
+            style={{
+              background: isLiquidGlass
+                ? 'radial-gradient(circle, rgba(251, 207, 232, 0.56) 0%, rgba(244, 114, 182, 0.16) 62%, transparent 100%)'
+                : 'radial-gradient(circle, rgba(244, 96, 126, 0.18) 0%, rgba(192, 132, 252, 0.11) 60%, transparent 100%)',
+            }}
+          />
+          <div
+            className="absolute bottom-[-12%] left-[22%] h-[46vh] w-[58vw] rounded-full blur-[110px]"
+            style={{
+              background: isLiquidGlass
+                ? 'radial-gradient(circle, rgba(165, 243, 252, 0.45) 0%, rgba(254, 240, 138, 0.24) 55%, transparent 100%)'
+                : 'radial-gradient(circle, rgba(139, 92, 246, 0.15) 0%, rgba(30, 58, 138, 0.14) 60%, transparent 100%)',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Desktop 3-Zone Top Bar (hidden during fullscreen camera capture) */}
+      {!isFullScreenCamera && (
+        <header className="theme-header sticky top-0 z-30 border-b">
         <div className="mx-auto flex h-[52px] max-w-6xl items-center justify-between gap-4 px-4 md:h-16 md:gap-8 md:px-6">
           {/* Zone 1: Wordmark */}
           <button
             type="button"
             onClick={() => onSelectTab('home')}
-            className="shrink-0 cursor-pointer whitespace-nowrap font-display text-xl font-semibold tracking-tight text-[#161413] dark:text-[#F5F5F7]"
+            className="shrink-0 cursor-pointer whitespace-nowrap font-display text-xl font-semibold tracking-tight"
           >
-            OnlyUs<span className="text-[#B83B52] dark:text-[#F4607E]">.</span>
+            OnlyUs<span className="theme-accent-text">.</span>
           </button>
 
           {/* Mobile compact partner indicator */}
@@ -134,79 +177,88 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             <button
               type="button"
               onClick={onStartSend}
-              className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#161413] px-3.5 py-2 text-xs font-semibold text-white transition-transform active:scale-95 hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white md:px-4 md:text-sm"
+              className="theme-primary-btn inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-transform active:scale-95 hover:opacity-90 md:px-4 md:text-sm"
             >
               <Plus className="h-4 w-4" />
               <span>Send Photos</span>
             </button>
           </div>
         </div>
-      </header>
-
-      {/* Offline / Reconnecting Banner */}
-      {(!isOnline || !wsConnected) && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/50 dark:text-amber-200">
-          <span className="inline-flex items-center gap-1.5">
-            <WifiOff className="h-3.5 w-3.5" />
-            {!isOnline
-              ? 'You are offline. Changes will sync when reconnected.'
-              : 'Reconnecting to live updates...'}
-          </span>
-        </div>
+        </header>
       )}
 
-      {/* Browser Notification Permission Prompt */}
-      {showNotificationPrompt && onEnableNotifications && (
-        <div
-          data-testid="notification-permission-banner"
-          className="border-b border-[#B83B52]/20 bg-[#B83B52]/[0.05] px-4 py-2.5 dark:border-[#F4607E]/20 dark:bg-[#F4607E]/[0.08]"
-        >
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 text-xs">
-            <div className="flex items-center gap-2 text-[#161413] dark:text-[#F5F5F7]">
-              <Bell className="h-3.5 w-3.5 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />
-              <span>Allow browser notifications to get instant alerts when a new snap or message arrives.</span>
+      {!isFullScreenCamera && (
+        <>
+          {/* Offline / Reconnecting Banner */}
+          {(!isOnline || !wsConnected) && (
+            <div className="relative z-10 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/50 dark:text-amber-200">
+              <span className="inline-flex items-center gap-1.5">
+                <WifiOff className="h-3.5 w-3.5" />
+                {!isOnline
+                  ? 'You are offline. Changes will sync when reconnected.'
+                  : 'Reconnecting to live updates...'}
+              </span>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="enable-notifications-btn"
-                onClick={onEnableNotifications}
-                className="min-h-[32px] cursor-pointer rounded-lg bg-[#161413] px-3 font-semibold text-white hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
-              >
-                Allow alerts
-              </button>
-              {onDismissNotificationPrompt && (
-                <button
-                  type="button"
-                  data-testid="dismiss-notifications-btn"
-                  onClick={onDismissNotificationPrompt}
-                  aria-label="Dismiss notification prompt"
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[#66615C] hover:bg-black/5 dark:text-[#9898A2] dark:hover:bg-white/10"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
+          )}
+
+          {/* Browser Notification Permission Prompt */}
+          {showNotificationPrompt && onEnableNotifications && (
+            <div
+              data-testid="notification-permission-banner"
+              className="relative z-10 border-b border-[#B83B52]/20 bg-[#B83B52]/[0.05] px-4 py-2.5 dark:border-[#F4607E]/20 dark:bg-[#F4607E]/[0.08]"
+            >
+              <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <Bell className="theme-accent-text h-3.5 w-3.5 shrink-0" />
+                  <span>Allow browser notifications to get instant alerts when a new snap or message arrives.</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="enable-notifications-btn"
+                    onClick={onEnableNotifications}
+                    className="theme-primary-btn min-h-[32px] cursor-pointer rounded-lg px-3 font-semibold hover:opacity-90"
+                  >
+                    Allow alerts
+                  </button>
+                  {onDismissNotificationPrompt && (
+                    <button
+                      type="button"
+                      data-testid="dismiss-notifications-btn"
+                      onClick={onDismissNotificationPrompt}
+                      aria-label="Dismiss notification prompt"
+                      className="theme-muted-text flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          )}
+        </>
       )}
 
       {/* Main Content Area */}
       <main
         className={
-          isFullPageChat
-            ? 'flex min-h-0 w-full flex-1 flex-col'
-            : 'mx-auto max-w-6xl px-4 pb-24 pt-5 md:px-6 md:pb-28 md:pt-8'
+          isFullScreenCamera
+            ? 'relative z-50'
+            : isFullPageChat
+              ? 'relative z-10 flex min-h-0 w-full flex-1 flex-col'
+              : 'relative z-10 mx-auto max-w-6xl px-4 pb-24 pt-5 md:px-6 md:pb-28 md:pt-8'
         }
       >
         {children}
       </main>
 
-      {/* Subtle Toast Notifications (positioned cleanly above floating dock) */}
+      {/* Subtle Toast Notifications (never obstructs dock or chat composer on mobile) */}
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="pointer-events-none fixed bottom-24 left-4 right-4 z-40 flex flex-col items-center gap-2 md:bottom-24 md:left-auto md:right-6 md:items-end"
+          className={`pointer-events-none fixed left-4 right-4 z-40 flex flex-col items-center gap-2 md:bottom-24 md:left-auto md:right-6 md:top-auto md:items-end ${
+            isFullPageChat ? 'top-[62px]' : 'bottom-24'
+          }`}
         >
           {toasts.map((toast) => (
             <div
@@ -232,7 +284,21 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
 
       {/* iOS App Store-Inspired Floating Liquid Glass Dock */}
       {activeWorkflow === 'none' && (
-        <div className={isFullPageChat ? 'md:hidden' : undefined}>
+        <motion.div
+          initial={false}
+          animate={
+            hideFloatingDock
+              ? { y: 92, opacity: 0, scale: 0.96 }
+              : { y: 0, opacity: 1, scale: 1 }
+          }
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          data-testid="floating-dock-wrapper"
+          data-dock-hidden={hideFloatingDock ? 'true' : 'false'}
+          aria-hidden={hideFloatingDock || undefined}
+          className={`${isFullPageChat ? 'md:hidden' : ''} ${
+            hideFloatingDock ? 'pointer-events-none' : ''
+          }`}
+        >
           <FloatingTabBar
             activeTab={activeTab}
             unreadInboxCount={unreadInboxCount}
@@ -240,7 +306,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             onSelectTab={onSelectTab}
             onStartSend={onStartSend}
           />
-        </div>
+        </motion.div>
       )}
     </div>
   );

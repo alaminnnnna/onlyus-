@@ -136,9 +136,19 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
 
     ws.on('message', (raw) => {
       try {
-        const msg = JSON.parse(raw.toString());
+        const msg = JSON.parse(raw.toString()) as { type?: string; isTyping?: boolean };
         if (msg?.type === 'ping') {
           ws.send(JSON.stringify({ event: 'pong', ts: Date.now() }));
+        } else if (msg?.type === 'chat:typing') {
+          void getActiveRoomForUser(userId).then((activeRoom) => {
+            if (!activeRoom) return;
+            return emitToRoom(
+              activeRoom.id,
+              'partner:typing',
+              { userId, isTyping: Boolean(msg.isTyping) },
+              userId,
+            );
+          });
         }
       } catch {
         // Ignore malformed frames

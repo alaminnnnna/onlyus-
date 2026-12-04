@@ -12,6 +12,7 @@ import {
   QrCode,
   RefreshCw,
   ScanLine,
+  Share2,
   Shield,
   Sparkles,
   User,
@@ -447,6 +448,24 @@ export const PairingView: React.FC<PairingViewProps> = ({
     }
   };
 
+  const handleShareInvite = async () => {
+    if (!createdCode || !directInviteUrl) return;
+    triggerHaptic(8);
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'Join my private OnlyUs room',
+          text: `Use invite code ${formatPairingCodeDisplay(createdCode)} to connect with me on OnlyUs.`,
+          url: directInviteUrl,
+        });
+        return;
+      } catch {
+        // User cancelled native share sheet or unsupported payload; fallback to copy link
+      }
+    }
+    await handleCopyLink();
+  };
+
   const joinRouteTabs: Array<{
     id: JoinRouteMode;
     path: string;
@@ -464,11 +483,11 @@ export const PairingView: React.FC<PairingViewProps> = ({
   return (
     <div
       data-testid={isCreateFlow ? 'create-room-page' : 'join-room-page'}
-      className="min-h-screen bg-[#FAF9F7] px-4 py-6 text-[#161413] dark:bg-[#09090B] dark:text-[#F5F5F7] sm:py-10"
+      className="min-h-screen overflow-x-hidden bg-[#FAF9F7] px-3.5 py-4 text-[#161413] dark:bg-[#09090B] dark:text-[#F5F5F7] sm:px-6 sm:py-10"
     >
-      <div className="mx-auto max-w-5xl">
+      <div className="mx-auto w-full max-w-5xl min-w-0">
         {/* Top Wordmark + Route Switcher */}
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[#E9E6E1] pb-4 dark:border-white/[0.08] lg:mb-10">
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E9E6E1] pb-3 dark:border-white/[0.08] sm:mb-6 sm:gap-3 sm:pb-4 lg:mb-10">
           <div className="flex items-baseline gap-2.5">
             <button
               type="button"
@@ -518,14 +537,14 @@ export const PairingView: React.FC<PairingViewProps> = ({
           </div>
         </header>
 
-        <div className="grid gap-8 lg:grid-cols-12 lg:items-start lg:gap-12">
+        <div className="grid min-w-0 gap-6 lg:grid-cols-12 lg:items-start lg:gap-12">
           {/* Editorial Side Panel */}
-          <aside className="order-2 space-y-6 lg:order-1 lg:col-span-5">
+          <aside className="order-2 min-w-0 space-y-6 lg:order-1 lg:col-span-5">
             <div className="overflow-hidden rounded-2xl border border-[#E9E6E1] bg-gradient-to-br from-[#F3EFE9] via-[#EBE4DC] to-[#E2D8CE] dark:border-white/[0.09] dark:from-[#16161B] dark:to-[#0F0F13]">
               <div className="aspect-[4/3] w-full overflow-hidden lg:aspect-[3/4]">
                 <img
-                  src="/src/assets/images/pairing_editorial_still_1795812532801.jpg"
-                  alt="Warm sunlit still life of two ceramic vessels side by side"
+                  src="/assets/aistudio/6081183da1349dcc6709ced92e8c4dfa_61aaf8a9.jpg"
+                  alt="Couple standing close holding hands in warm film light"
                   className="h-full w-full object-cover"
                 />
               </div>
@@ -571,7 +590,7 @@ export const PairingView: React.FC<PairingViewProps> = ({
           </aside>
 
           {/* Primary Dedicated Stepped Card */}
-          <section className="animate-fade-up order-1 rounded-3xl border border-[#E9E6E1] bg-white p-6 shadow-xs dark:border-white/[0.09] dark:bg-[#121216] sm:p-8 lg:order-2 lg:col-span-7">
+          <section className="animate-fade-up order-1 min-w-0 w-full rounded-2xl border border-[#E9E6E1] bg-white p-4 shadow-xs dark:border-white/[0.09] dark:bg-[#121216] sm:rounded-3xl sm:p-8 lg:order-2 lg:col-span-7">
             {/* Step Progress Header */}
             <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#B83B52] dark:text-[#F4607E]">
@@ -609,13 +628,13 @@ export const PairingView: React.FC<PairingViewProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
                   transition={{ duration: 0.18 }}
-                  className="mt-4 space-y-5"
+                  className="mt-3 space-y-4 sm:mt-4 sm:space-y-5"
                 >
                   <div>
                     <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
                       {room.partner ? 'Partner join request' : 'Invite your partner'}
                     </h1>
-                    <p className="mt-1.5 text-sm text-[#66615C] dark:text-[#9898A2]">
+                    <p className="mt-1 text-xs leading-relaxed text-[#66615C] dark:text-[#9898A2] sm:mt-1.5 sm:text-sm">
                       {room.partner
                         ? 'Review the request below and tap Approve to open your private room together.'
                         : 'Share your invite code, QR, or link. Their join request will appear right here.'}
@@ -625,7 +644,7 @@ export const PairingView: React.FC<PairingViewProps> = ({
                   {room.partner ? (
                     <div
                       data-testid="creator-approval-card"
-                      className="rounded-2xl border border-[#B83B52]/35 bg-[#B83B52]/[0.05] p-5 dark:border-[#F4607E]/35 dark:bg-[#F4607E]/[0.08]"
+                      className="rounded-2xl border border-[#B83B52]/35 bg-[#B83B52]/[0.05] p-4 dark:border-[#F4607E]/35 dark:bg-[#F4607E]/[0.08] sm:p-5"
                     >
                       <div className="flex items-start gap-3.5">
                         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#B83B52] text-white dark:bg-[#F4607E] dark:text-[#09090B]">
@@ -661,41 +680,65 @@ export const PairingView: React.FC<PairingViewProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-4">
+                    <div className="min-w-0 space-y-3.5 sm:space-y-4">
                       {createdCode ? (
-                        <div className="flex flex-col items-center rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7] p-5 text-center dark:border-white/[0.08] dark:bg-[#0D0D11]">
+                        <div
+                          data-testid="creator-invite-card"
+                          className="flex w-full min-w-0 flex-col items-center overflow-hidden rounded-2xl border border-[#E9E6E1] bg-[#FAF9F7] p-4 text-center dark:border-white/[0.08] dark:bg-[#0D0D11] sm:p-5"
+                        >
                           {qrDataUrl && (
-                            <img
-                              src={qrDataUrl}
-                              alt="Pairing QR code"
-                              className="h-44 w-44 rounded-xl border border-[#E9E6E1] bg-white p-2 shadow-xs"
-                            />
+                            <div className="rounded-2xl border border-[#E9E6E1] bg-white p-2.5 shadow-2xs dark:border-white/[0.12]">
+                              <img
+                                src={qrDataUrl}
+                                alt="Pairing QR code"
+                                className="h-36 w-36 rounded-lg sm:h-44 sm:w-44"
+                              />
+                            </div>
                           )}
-                          <p className="mt-4 text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                            Scan QR or share this code with your partner
-                          </p>
-                          <div className="mt-2 flex items-center gap-2">
-                            <span
-                              data-testid="pairing-code-display"
-                              className="font-mono text-2xl font-semibold tracking-wider text-[#161413] dark:text-[#F5F5F7]"
-                            >
-                              {formatPairingCodeDisplay(createdCode)}
+
+                          <div className="mt-3.5 inline-flex items-center gap-2 rounded-full border border-[#B83B52]/20 bg-[#B83B52]/[0.06] px-3 py-1 text-[11px] font-medium text-[#B83B52] dark:border-[#F4607E]/25 dark:bg-[#F4607E]/[0.1] dark:text-[#F4607E]">
+                            <span className="relative flex h-2 w-2">
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-75" />
+                              <span className="relative inline-flex h-2 w-2 rounded-full bg-current" />
                             </span>
+                            <span>Waiting for partner to scan or enter code</span>
+                          </div>
+
+                          {/* Code Pill */}
+                          <div className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border border-[#E9E6E1] bg-white px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-[#141418]">
+                            <div className="min-w-0 text-left">
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-[#66615C] dark:text-[#9898A2]">
+                                Invite code
+                              </p>
+                              <span
+                                data-testid="pairing-code-display"
+                                className="block font-mono text-xl font-semibold tracking-wider text-[#161413] dark:text-[#F5F5F7] sm:text-2xl"
+                              >
+                                {formatPairingCodeDisplay(createdCode)}
+                              </span>
+                            </div>
                             <button
                               type="button"
                               onClick={handleCopyCode}
                               aria-label="Copy pairing code"
-                              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border border-[#E9E6E1] bg-white text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7]"
+                              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-xs font-semibold text-[#161413] transition-colors hover:bg-[#EFECE7] dark:border-white/[0.1] dark:bg-[#1E1E26] dark:text-[#F5F5F7]"
                             >
                               {copiedCode ? (
-                                <Check className="h-4 w-4 text-[#B83B52] dark:text-[#F4607E]" />
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[#B83B52] dark:text-[#F4607E]" />
+                                  <span>Copied</span>
+                                </>
                               ) : (
-                                <Copy className="h-4 w-4" />
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span>Copy</span>
+                                </>
                               )}
                             </button>
                           </div>
 
-                          <div className="mt-3 flex w-full max-w-sm items-center gap-2 rounded-xl border border-[#E9E6E1] bg-white px-3 py-2 text-left dark:border-white/[0.08] dark:bg-[#141418]">
+                          {/* Direct Link Pill */}
+                          <div className="mt-2.5 flex w-full items-center gap-2 rounded-xl border border-[#E9E6E1] bg-white px-3 py-2 text-left dark:border-white/[0.08] dark:bg-[#141418]">
                             <Link2 className="h-3.5 w-3.5 shrink-0 text-[#66615C] dark:text-[#9898A2]" />
                             <span
                               data-testid="direct-invite-link"
@@ -706,14 +749,14 @@ export const PairingView: React.FC<PairingViewProps> = ({
                             <button
                               type="button"
                               onClick={handleCopyLink}
-                              className="shrink-0 cursor-pointer rounded-md bg-[#FAF9F7] px-2.5 py-1 text-[11px] font-semibold text-[#161413] hover:bg-[#EFECE7] dark:bg-white/[0.08] dark:text-[#F5F5F7] dark:hover:bg-white/[0.15]"
+                              className="min-h-[32px] shrink-0 cursor-pointer rounded-lg bg-[#FAF9F7] px-2.5 text-[11px] font-semibold text-[#161413] hover:bg-[#EFECE7] dark:bg-white/[0.08] dark:text-[#F5F5F7] dark:hover:bg-white/[0.15]"
                             >
                               {copiedLink ? 'Copied' : 'Copy link'}
                             </button>
                           </div>
 
                           {createdPasskeyDisplay && (
-                            <div className="mt-2.5 flex w-full max-w-sm items-center justify-between gap-2 rounded-xl border border-[#B83B52]/25 bg-[#B83B52]/[0.05] px-3 py-2 text-left dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.08]">
+                            <div className="mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl border border-[#B83B52]/25 bg-[#B83B52]/[0.05] px-3 py-2 text-left dark:border-[#F4607E]/30 dark:bg-[#F4607E]/[0.08]">
                               <div className="flex min-w-0 items-center gap-2">
                                 <Fingerprint className="h-3.5 w-3.5 shrink-0 text-[#B83B52] dark:text-[#F4607E]" />
                                 <span className="truncate font-mono text-xs font-medium text-[#161413] dark:text-[#F5F5F7]">
@@ -723,15 +766,25 @@ export const PairingView: React.FC<PairingViewProps> = ({
                               <button
                                 type="button"
                                 onClick={handleCopyPasskey}
-                                className="shrink-0 cursor-pointer rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#161413] dark:bg-[#19191F] dark:text-[#F5F5F7]"
+                                className="min-h-[30px] shrink-0 cursor-pointer rounded-lg bg-white px-2.5 text-[11px] font-semibold text-[#161413] dark:bg-[#19191F] dark:text-[#F5F5F7]"
                               >
                                 {copiedPasskey ? 'Copied' : 'Copy'}
                               </button>
                             </div>
                           )}
 
+                          {/* Primary Mobile Share Action + Expiry */}
+                          <button
+                            type="button"
+                            onClick={() => void handleShareInvite()}
+                            className="mt-3 flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#161413] px-4 text-xs font-semibold text-white transition-transform active:scale-[0.99] hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+                          >
+                            <Share2 className="h-3.5 w-3.5" />
+                            <span>{copiedLink ? 'Invite link copied' : 'Share invite with partner'}</span>
+                          </button>
+
                           {remainingText && (
-                            <p className="mt-2.5 font-mono text-xs tabular-nums text-[#66615C] dark:text-[#9898A2]">
+                            <p className="mt-2.5 font-mono text-[11px] tabular-nums text-[#66615C] dark:text-[#9898A2]">
                               Expires in {remainingText}
                             </p>
                           )}
@@ -742,21 +795,21 @@ export const PairingView: React.FC<PairingViewProps> = ({
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleCreateConnection()}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-[#E9E6E1] px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:text-[#F5F5F7] dark:hover:bg-[#19191F]"
+                          className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#E9E6E1] px-3.5 text-xs font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:text-[#F5F5F7] dark:hover:bg-[#19191F] sm:text-sm"
                         >
-                          <RefreshCw className="h-4 w-4" />
+                          <RefreshCw className="h-3.5 w-3.5" />
                           <span>New code</span>
                         </button>
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleCancelPending('/join')}
-                          className="min-h-[44px] cursor-pointer rounded-xl px-4 text-sm font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
+                          className="min-h-[42px] cursor-pointer rounded-xl px-3 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#F5F5F7] sm:text-sm"
                         >
                           Join a room instead
                         </button>

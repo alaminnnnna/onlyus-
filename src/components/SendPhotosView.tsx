@@ -477,42 +477,6 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
         }}
       />
 
-      {/* Picker & Drag-Drop Zone */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragging(true);
-        }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDragging(false);
-          handleFilesSelected(e.dataTransfer.files);
-        }}
-        className={`rounded-2xl border-2 border-dashed p-7 text-center transition-colors ${
-          isDragging
-            ? 'border-[#B83B52] bg-[#B83B52]/[0.04] dark:border-[#E1566E] dark:bg-[#E1566E]/[0.06]'
-            : 'border-[#DCD6CE] bg-white dark:border-[#2A2930] dark:bg-[#121216]'
-        }`}
-      >
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FAF9F7] text-[#B83B52] dark:bg-[#19191F] dark:text-[#E1566E]">
-          <ImagePlus className="h-6 w-6" />
-        </div>
-        <p className="mt-3 text-sm font-medium text-[#161413] dark:text-[#F5F5F7]">
-          {drafts.length === 0 ? 'Choose photos from your device' : 'Add more photos to this batch'}
-        </p>
-        <p className="mt-1 text-xs text-[#66615C] dark:text-[#9898A2]">
-          Select 1, 10, 50, or up to {MAX_BATCH_FILES} photos · JPG, PNG, WEBP, HEIC
-        </p>
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="mt-4 min-h-[44px] rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-5 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#27262C]"
-        >
-          {drafts.length === 0 ? 'Select photos' : 'Select more photos'}
-        </button>
-      </div>
-
       {warnings.length > 0 && (
         <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
           {warnings.map((w, idx) => (
@@ -533,193 +497,301 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
         </div>
       )}
 
-      {drafts.length > 0 && (
+      {drafts.length === 0 ? (
+        /* Empty-State Picker & Drag-Drop Zone */
+        <div
+          data-testid="send-empty-dropzone"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            handleFilesSelected(e.dataTransfer.files);
+          }}
+          className={`rounded-2xl border-2 border-dashed p-7 text-center transition-colors ${
+            isDragging
+              ? 'border-[#B83B52] bg-[#B83B52]/[0.04] dark:border-[#E1566E] dark:bg-[#E1566E]/[0.06]'
+              : 'border-[#DCD6CE] bg-white dark:border-[#2A2930] dark:bg-[#121216]'
+          }`}
+        >
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FAF9F7] text-[#B83B52] dark:bg-[#19191F] dark:text-[#E1566E]">
+            <ImagePlus className="h-6 w-6" />
+          </div>
+          <p className="mt-3 text-sm font-medium text-[#161413] dark:text-[#F5F5F7]">
+            Choose photos from your device
+          </p>
+          <p className="mt-1 text-xs text-[#66615C] dark:text-[#9898A2]">
+            Select 1, 10, 50, or up to {MAX_BATCH_FILES} photos · JPG, PNG, WEBP, HEIC
+          </p>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="mt-4 min-h-[44px] cursor-pointer rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-5 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#27262C]"
+          >
+            Select photos
+          </button>
+        </div>
+      ) : (
         <>
-          {/* Selection Summary & Primary Send All CTA */}
-          <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[#E9E6E1] bg-white p-4 shadow-xs dark:border-white/[0.09] dark:bg-[#121216] sm:flex-row sm:items-center sm:p-5">
-            <div>
-              <p className="font-display text-lg font-semibold text-[#161413] dark:text-[#F5F5F7]">
-                Selected: <span className="tabular-nums">{drafts.length}</span> photo{drafts.length === 1 ? '' : 's'}
-              </p>
-              <p className="mt-0.5 font-mono text-xs tabular-nums text-[#66615C] dark:text-[#9898A2]">
-                Total size: {formatBytes(totalSize)} · {compressImages ? 'Compressed' : 'Original quality'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleSendAll()}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#161413] px-6 text-sm font-medium text-white transition-colors hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
-            >
-              <Send className="h-4 w-4" />
-              <span>Send All</span>
-            </button>
-          </div>
-
-          {/* Transfer Details & Optional Settings */}
-          <div className="rounded-2xl border border-[#E9E6E1] bg-white p-4 dark:border-white/[0.09] dark:bg-[#121216] sm:p-5">
-            <div className="grid gap-3 sm:grid-cols-2">
+          {/* 1. Selected Photos Shown First */}
+          <section data-testid="send-selected-photos-section" className="space-y-4">
+            <div className="theme-surface flex flex-col justify-between gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:p-5">
               <div>
-                <label htmlFor="transfer-name" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                  Transfer name (optional)
-                </label>
-                <input
-                  id="transfer-name"
-                  type="text"
-                  maxLength={80}
-                  value={transferName}
-                  onChange={(e) => setTransferName(e.target.value)}
-                  placeholder="Weekend"
-                  className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.09] dark:bg-[#0E0E11] dark:focus:border-[#E1566E]"
-                />
+                <p className="font-display text-lg font-semibold">
+                  Selected: <span className="tabular-nums">{drafts.length}</span> photo{drafts.length === 1 ? '' : 's'}
+                </p>
+                <p className="theme-muted-text mt-0.5 font-mono text-xs tabular-nums">
+                  Total size: {formatBytes(totalSize)} · {compressImages ? 'Compressed' : 'Original quality'}
+                </p>
               </div>
-              <div>
-                <label htmlFor="transfer-caption" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                  Caption (optional)
-                </label>
-                <input
-                  id="transfer-caption"
-                  type="text"
-                  maxLength={300}
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
-                  placeholder="Add a note for your partner"
-                  className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.09] dark:bg-[#0E0E11] dark:focus:border-[#E1566E]"
-                />
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="theme-surface-alt inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-4 text-sm font-medium transition-opacity hover:opacity-85"
+                >
+                  <ImagePlus className="h-4 w-4" />
+                  <span>Add more</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSendAll()}
+                  className="theme-primary-btn inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium transition-opacity hover:opacity-90"
+                >
+                  <Send className="h-4 w-4" />
+                  <span>Send All</span>
+                </button>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowSettings((s) => !s)}
-              className="mt-3 inline-flex min-h-[40px] items-center gap-2 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#FAF9F7]"
+            {/* Selected Thumbnails Grid with Reorder, Remove & Inline Add Tile */}
+            <div
+              data-testid="send-selected-photos-grid"
+              className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Transfer options (expiration, downloads, quality)</span>
-              {showSettings ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            </button>
+              {drafts.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="theme-surface group relative overflow-hidden rounded-xl border"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDraft(item)}
+                    aria-label={`Preview ${item.name}`}
+                    className="block aspect-square w-full cursor-pointer overflow-hidden bg-[#EFECE7] dark:bg-[#19191F]"
+                  >
+                    <img
+                      src={item.previewUrl}
+                      alt={item.name}
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
 
-            {showSettings && (
-              <div className="mt-4 space-y-4 border-t border-[#E9E6E1] pt-4 dark:border-white/[0.09]">
-                <div>
-                  <span className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                    Auto-expiration
-                  </span>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {EXPIRATION_CHOICES.map((opt) => (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveDraft(item.id)}
+                    aria-label={`Remove ${item.name}`}
+                    className="absolute right-1.5 top-1.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white hover:bg-black"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+
+                  <div className="theme-muted-text flex items-center justify-between gap-1 px-2.5 py-2 text-[11px]">
+                    <span className="truncate font-mono tabular-nums">{formatBytes(item.size)}</span>
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
-                        key={opt.value}
                         type="button"
-                        onClick={() => setExpiration(opt.value)}
-                        className={`min-h-[36px] rounded-lg border px-3 text-xs font-medium transition-colors ${
-                          expiration === opt.value
-                            ? 'border-[#161413] bg-[#161413] text-white dark:border-[#E1566E] dark:bg-[#E1566E] dark:text-[#0A0A0C]'
-                            : 'border-[#E9E6E1] bg-[#FAF9F7] text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7]'
-                        }`}
+                        disabled={idx === 0}
+                        onClick={() => onReorderDraft(idx, -1)}
+                        aria-label={`Move ${item.name} earlier`}
+                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
                       >
-                        {opt.label}
+                        <ArrowLeft className="h-3 w-3" />
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        disabled={idx === drafts.length - 1}
+                        onClick={() => onReorderDraft(idx, 1)}
+                        aria-label={`Move ${item.name} later`}
+                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+                      >
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                 </div>
+              ))}
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="viewing-mode-select" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                      Viewing mode
-                    </label>
-                    <select
-                      id="viewing-mode-select"
-                      value={viewingMode}
-                      onChange={(e) => setViewingMode(e.target.value as ViewingMode)}
-                      className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm dark:border-white/[0.09] dark:bg-[#0E0E11]"
-                    >
-                      <option value="normal">Normal viewing</option>
-                      <option value="temporary">Temporary viewing (24h default)</option>
-                      <option value="one_time">One-time view</option>
-                    </select>
-                  </div>
+              {drafts.length < MAX_BATCH_FILES && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Add more photos"
+                  className="theme-surface theme-muted-text flex aspect-square cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center text-xs font-medium transition-colors hover:border-[#B83B52] dark:hover:border-[#E1566E]"
+                >
+                  <span className="theme-surface-alt theme-accent-text flex h-10 w-10 items-center justify-center rounded-full">
+                    <ImagePlus className="h-5 w-5" />
+                  </span>
+                  <span>Add more</span>
+                </button>
+              )}
+            </div>
+          </section>
 
-                  <div className="flex flex-col justify-center gap-2.5">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#161413] dark:text-[#F5F5F7]">
-                      <input
-                        type="checkbox"
-                        checked={allowDownload}
-                        onChange={(e) => setAllowDownload(e.target.checked)}
-                        className="h-4 w-4 rounded accent-[#B83B52] dark:accent-[#E1566E]"
-                      />
-                      <span>Allow partner to download &amp; ZIP</span>
-                    </label>
-
-                    <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#161413] dark:text-[#F5F5F7]">
-                      <input
-                        type="checkbox"
-                        checked={compressImages}
-                        onChange={(e) => setCompressImages(e.target.checked)}
-                        className="h-4 w-4 rounded accent-[#B83B52] dark:accent-[#E1566E]"
-                      />
-                      <span>Compress large photos (saves data)</span>
-                    </label>
-                  </div>
+          {/* 2. Add More Dropzone & Transfer Components Shown After Selected Photos */}
+          <section data-testid="send-add-components-section" className="space-y-4">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleFilesSelected(e.dataTransfer.files);
+              }}
+              className={`flex flex-col justify-between gap-3 rounded-2xl border-2 border-dashed p-4 transition-colors sm:flex-row sm:items-center sm:px-5 ${
+                isDragging
+                  ? 'border-[#B83B52] bg-[#B83B52]/[0.04] dark:border-[#E1566E] dark:bg-[#E1566E]/[0.06]'
+                  : 'theme-surface'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div className="theme-surface-alt theme-accent-text flex h-10 w-10 shrink-0 items-center justify-center rounded-xl">
+                  <ImagePlus className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-medium">
+                    Add more photos to this batch
+                  </p>
+                  <p className="theme-muted-text text-xs">
+                    Drop files here or pick up to {MAX_BATCH_FILES} photos · JPG, PNG, WEBP, HEIC
+                  </p>
                 </div>
               </div>
-            )}
-          </div>
-
-          {/* Selected Thumbnails Grid with Reorder & Remove */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-            {drafts.map((item, idx) => (
-              <div
-                key={item.id}
-                className="group relative overflow-hidden rounded-xl border border-[#E9E6E1] bg-white dark:border-white/[0.09] dark:bg-[#121216]"
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="theme-surface-alt min-h-[40px] shrink-0 cursor-pointer rounded-xl border px-4 text-xs font-medium hover:opacity-85"
               >
-                <button
-                  type="button"
-                  onClick={() => setPreviewDraft(item)}
-                  aria-label={`Preview ${item.name}`}
-                  className="block aspect-square w-full overflow-hidden bg-[#EFECE7] dark:bg-[#19191F]"
-                >
-                  <img
-                    src={item.previewUrl}
-                    alt={item.name}
-                    className="h-full w-full object-cover"
+                Select more photos
+              </button>
+            </div>
+
+            {/* Transfer Details & Optional Settings */}
+            <div className="theme-surface rounded-2xl border p-4 sm:p-5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="transfer-name" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
+                    Transfer name (optional)
+                  </label>
+                  <input
+                    id="transfer-name"
+                    type="text"
+                    maxLength={80}
+                    value={transferName}
+                    onChange={(e) => setTransferName(e.target.value)}
+                    placeholder="Weekend"
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.09] dark:bg-[#0E0E11] dark:focus:border-[#E1566E]"
                   />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onRemoveDraft(item.id)}
-                  aria-label={`Remove ${item.name}`}
-                  className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-
-                <div className="flex items-center justify-between gap-1 px-2.5 py-2 text-[11px] text-[#66615C] dark:text-[#9898A2]">
-                  <span className="truncate font-mono tabular-nums">{formatBytes(item.size)}</span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => onReorderDraft(idx, -1)}
-                      aria-label={`Move ${item.name} earlier`}
-                      className="flex h-6 w-6 items-center justify-center rounded hover:bg-[#F3F0EC] disabled:opacity-30 dark:hover:bg-[#1E1D22]"
-                    >
-                      <ArrowLeft className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === drafts.length - 1}
-                      onClick={() => onReorderDraft(idx, 1)}
-                      aria-label={`Move ${item.name} later`}
-                      className="flex h-6 w-6 items-center justify-center rounded hover:bg-[#F3F0EC] disabled:opacity-30 dark:hover:bg-[#1E1D22]"
-                    >
-                      <ArrowRight className="h-3 w-3" />
-                    </button>
-                  </div>
+                </div>
+                <div>
+                  <label htmlFor="transfer-caption" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
+                    Caption (optional)
+                  </label>
+                  <input
+                    id="transfer-caption"
+                    type="text"
+                    maxLength={300}
+                    value={caption}
+                    onChange={(e) => setCaption(e.target.value)}
+                    placeholder="Add a note for your partner"
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.09] dark:bg-[#0E0E11] dark:focus:border-[#E1566E]"
+                  />
                 </div>
               </div>
-            ))}
-          </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSettings((s) => !s)}
+                className="mt-3 inline-flex min-h-[40px] cursor-pointer items-center gap-2 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2] dark:hover:text-[#FAF9F7]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Transfer options (expiration, downloads, quality)</span>
+                {showSettings ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+
+              {showSettings && (
+                <div className="mt-4 space-y-4 border-t border-[#E9E6E1] pt-4 dark:border-white/[0.09]">
+                  <div>
+                    <span className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
+                      Auto-expiration
+                    </span>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {EXPIRATION_CHOICES.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setExpiration(opt.value)}
+                          className={`min-h-[36px] rounded-lg border px-3 text-xs font-medium transition-colors ${
+                            expiration === opt.value
+                              ? 'border-[#161413] bg-[#161413] text-white dark:border-[#E1566E] dark:bg-[#E1566E] dark:text-[#0A0A0C]'
+                              : 'border-[#E9E6E1] bg-[#FAF9F7] text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="viewing-mode-select" className="block text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
+                        Viewing mode
+                      </label>
+                      <select
+                        id="viewing-mode-select"
+                        value={viewingMode}
+                        onChange={(e) => setViewingMode(e.target.value as ViewingMode)}
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3 text-sm dark:border-white/[0.09] dark:bg-[#0E0E11]"
+                      >
+                        <option value="normal">Normal viewing</option>
+                        <option value="temporary">Temporary viewing (24h default)</option>
+                        <option value="one_time">One-time view</option>
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col justify-center gap-2.5">
+                      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#161413] dark:text-[#F5F5F7]">
+                        <input
+                          type="checkbox"
+                          checked={allowDownload}
+                          onChange={(e) => setAllowDownload(e.target.checked)}
+                          className="h-4 w-4 rounded accent-[#B83B52] dark:accent-[#E1566E]"
+                        />
+                        <span>Allow partner to download &amp; ZIP</span>
+                      </label>
+
+                      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#161413] dark:text-[#F5F5F7]">
+                        <input
+                          type="checkbox"
+                          checked={compressImages}
+                          onChange={(e) => setCompressImages(e.target.checked)}
+                          className="h-4 w-4 rounded accent-[#B83B52] dark:accent-[#E1566E]"
+                        />
+                        <span>Compress large photos (saves data)</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
         </>
       )}
 

@@ -185,7 +185,7 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
             </button>
           )}
           <div
-            className="inline-flex rounded-xl border border-[#E9E6E1] bg-white p-0.5 dark:border-white/[0.09] dark:bg-[#121216]"
+            className="theme-surface inline-flex rounded-xl border p-0.5"
             role="group"
             aria-label="Gallery density"
           >
@@ -194,10 +194,10 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
               onClick={() => setDensity('comfortable')}
               aria-label="Standard grid"
               aria-pressed={density === 'comfortable'}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+              className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition-colors ${
                 density === 'comfortable'
-                  ? 'bg-[#F3F0EC] text-[#161413] dark:bg-[#232228] dark:text-[#F5F5F7]'
-                  : 'text-[#66615C] hover:text-[#161413] dark:text-[#9898A2]'
+                  ? 'theme-surface-alt'
+                  : 'theme-muted-text'
               }`}
             >
               <LayoutGrid className="h-4 w-4" />
@@ -207,10 +207,10 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
               onClick={() => setDensity('compact')}
               aria-label="Compact grid"
               aria-pressed={density === 'compact'}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+              className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition-colors ${
                 density === 'compact'
-                  ? 'bg-[#F3F0EC] text-[#161413] dark:bg-[#232228] dark:text-[#F5F5F7]'
-                  : 'text-[#66615C] hover:text-[#161413] dark:text-[#9898A2]'
+                  ? 'theme-surface-alt'
+                  : 'theme-muted-text'
               }`}
             >
               <Grid3x3 className="h-4 w-4" />
@@ -222,10 +222,10 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
               setSelecting((s) => !s);
               setSelectedIds(new Set());
             }}
-            className={`min-h-[40px] rounded-xl border px-3.5 text-xs font-medium transition-colors ${
+            className={`min-h-[40px] cursor-pointer rounded-xl border px-3.5 text-xs font-medium transition-colors ${
               selecting
-                ? 'border-[#161413] bg-[#161413] text-white dark:border-[#F5F5F7] dark:bg-[#F5F5F7] dark:text-[#09090B]'
-                : 'border-[#E9E6E1] bg-white text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#121216] dark:text-[#F5F5F7]'
+                ? 'theme-primary-btn border-transparent'
+                : 'theme-surface hover:opacity-90'
             }`}
           >
             {selecting ? 'Cancel selection' : 'Select'}
@@ -279,14 +279,14 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
         </div>
 
         <div className="relative w-full sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#66615C] dark:text-[#9898A2]" />
+          <Search className="theme-muted-text pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by transfer or note..."
             aria-label="Search photos"
-            className="min-h-[40px] w-full rounded-xl border border-[#E9E6E1] bg-white pl-9 pr-3 text-sm outline-none transition-colors focus:border-[#B83B52] dark:border-white/[0.09] dark:bg-[#121216] dark:focus:border-[#E1566E]"
+            className="theme-surface min-h-[40px] w-full rounded-xl border pl-9 pr-3 text-sm outline-none transition-colors focus:border-[#B83B52] dark:focus:border-[#E1566E]"
           />
         </div>
       </div>
@@ -335,8 +335,8 @@ export const PhotoGalleryView: React.FC<PhotoGalleryViewProps> = ({
 
       {/* Photo Grid Grouped by Date */}
       {filteredPhotos.length === 0 ? (
-        <div className="rounded-2xl border border-[#E9E6E1] bg-white px-6 py-12 text-center dark:border-white/[0.09] dark:bg-[#121216]">
-          <p className="text-sm text-[#66615C] dark:text-[#9898A2]">
+        <div className="theme-surface theme-muted-text rounded-2xl border px-6 py-12 text-center">
+          <p className="text-sm">
             {filterOwner === 'favorites' && !searchQuery.trim()
               ? 'No favorite memories yet. Open a photo and tap the heart to save your favorites here.'
               : 'No photos match your current view.'}

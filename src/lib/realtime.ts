@@ -142,6 +142,12 @@ export class RealtimeClient {
     };
   }
 
+  sendTyping(isTyping: boolean): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'chat:typing', isTyping }));
+    }
+  }
+
   disconnect(): void {
     this.closedManually = true;
     if (this.reconnectTimer !== null) {

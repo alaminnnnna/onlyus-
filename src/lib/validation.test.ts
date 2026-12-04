@@ -20,6 +20,11 @@ import {
   resolveInitialCameraFacing,
 } from './imageProcessing';
 import { buildBrowserNotificationPayload } from './notifications';
+import {
+  computeNextChatDockHidden,
+  decodeChatEnvelope,
+  encodeChatEnvelope,
+} from './chatFormat';
 
 test('sanitizeFilename strips directory traversal and unsafe characters', () => {
   assert.equal(sanitizeFilename('../../etc/passwd'), 'passwd.jpg');
@@ -231,4 +236,49 @@ test('buildBrowserNotificationPayload formats partner alert copy for messages, s
     body: 'Liam wants to join your private room',
     tag: 'onlyus-pairing',
   });
+});
+
+test('encodeChatEnvelope and decodeChatEnvelope preserve plain text and reply quotes', () => {
+  assert.equal(encodeChatEnvelope('Good morning'), 'Good morning');
+  assert.deepEqual(decodeChatEnvelope('Good morning'), {
+    text: 'Good morning',
+    replyTo: null,
+  });
+
+  const encoded = encodeChatEnvelope('Love this!', {
+    id: 'm1',
+    senderName: 'Maya',
+    snippet: 'Check out the sunset outside',
+  });
+  assert.deepEqual(decodeChatEnvelope(encoded), {
+    text: 'Love this!',
+    replyTo: {
+      id: 'm1',
+      senderName: 'Maya',
+      snippet: 'Check out the sunset outside',
+    },
+  });
+});
+
+test('computeNextChatDockHidden smoothly hides when typing or scrolling down and restores on blur or scroll up', () => {
+  assert.equal(
+    computeNextChatDockHidden({ inputFocused: true, hasDraftText: false, scrollDeltaY: 0, prevHidden: false }),
+    true,
+  );
+  assert.equal(
+    computeNextChatDockHidden({ inputFocused: false, hasDraftText: true, scrollDeltaY: 0, prevHidden: false }),
+    true,
+  );
+  assert.equal(
+    computeNextChatDockHidden({ inputFocused: false, hasDraftText: false, scrollDeltaY: 22, prevHidden: false }),
+    true,
+  );
+  assert.equal(
+    computeNextChatDockHidden({ inputFocused: false, hasDraftText: false, scrollDeltaY: -18, prevHidden: true }),
+    false,
+  );
+  assert.equal(
+    computeNextChatDockHidden({ inputFocused: false, hasDraftText: false, scrollDeltaY: 0, prevHidden: true }),
+    true,
+  );
 });

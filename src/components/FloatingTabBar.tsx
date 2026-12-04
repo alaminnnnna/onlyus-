@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Home, Image, Inbox, MessageCircle, Plus, Settings } from 'lucide-react';
+import { Bell, Home, Image, Inbox, Plus, Settings } from 'lucide-react';
 import {
   motion,
   useMotionTemplate,
@@ -28,8 +28,8 @@ const TAB_ITEMS: Array<{
 }> = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'photos', label: 'Photos', icon: Image },
-  { id: 'chat', label: 'Chat', icon: MessageCircle },
-  { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'chat', label: 'Inbox', icon: Inbox },
+  { id: 'inbox', label: 'Notification', icon: Bell },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -250,7 +250,7 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
           onPointerCancel={finishScrub}
           onPointerLeave={() => setHoveringDock(false)}
           style={{ touchAction: 'pan-y' }}
-          className="relative flex h-[54px] items-center gap-0.5 overflow-hidden rounded-full border border-black/[0.08] bg-white/82 p-1 shadow-[0_14px_38px_-10px_rgba(22,20,19,0.22),0_2px_8px_rgba(22,20,19,0.06),inset_0_1px_0_rgba(255,255,255,0.8)] backdrop-blur-2xl backdrop-saturate-180 dark:border-white/[0.11] dark:bg-[#141418]/88 dark:shadow-[0_18px_46px_-8px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.12)] sm:h-[58px] sm:p-1.5"
+          className="liquid-dock-shell relative flex h-[54px] items-center gap-0.5 overflow-hidden rounded-full border p-1 sm:h-[58px] sm:p-1.5"
         >
           {/* Pointer-reactive ambient sheen */}
           {!reducedMotion && (
@@ -310,8 +310,8 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
                 aria-current={isSelected ? 'page' : undefined}
                 className={`relative z-20 flex min-h-[44px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-full py-1 transition-colors select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83B52] dark:focus-visible:ring-[#F4607E] ${
                   embedded
-                    ? 'min-w-[50px] px-1.5 sm:min-w-[58px] sm:px-2'
-                    : 'min-w-[52px] px-1.5 sm:min-w-[74px] sm:px-3'
+                    ? 'min-w-[46px] px-1.5 sm:min-w-[58px] sm:px-2'
+                    : 'min-w-[46px] px-1.5 sm:min-w-[74px] sm:px-3'
                 } ${
                   visuallyActive
                     ? 'text-[#B83B52] dark:text-[#F4607E]'
@@ -356,7 +356,7 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
                   )}
                 </motion.div>
 
-                <span className="relative z-10 mt-0.5 whitespace-nowrap text-[10px] font-semibold tracking-tight leading-none">
+                <span className="relative z-10 mt-0.5 whitespace-nowrap text-[9.5px] font-semibold tracking-tight leading-none sm:text-[10px]">
                   {item.label}
                 </span>
               </motion.button>
@@ -381,7 +381,7 @@ export const FloatingTabBar: React.FC<FloatingTabBarProps> = ({
           style={reducedMotion ? undefined : { x: orbX, y: orbY, willChange: 'transform' }}
           aria-label="Send Photos"
           data-testid={embedded ? undefined : 'floating-send-orb'}
-          className={`flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-black/[0.08] bg-[#161413]/92 text-white shadow-[0_14px_34px_-8px_rgba(22,20,19,0.42),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-2xl transition-colors hover:bg-[#2C2825] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83B52] dark:border-white/[0.16] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:shadow-[0_14px_34px_-8px_rgba(0,0,0,0.75)] dark:hover:bg-white ${
+          className={`theme-primary-btn flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/25 shadow-[0_14px_34px_-8px_rgba(22,20,19,0.38),inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-2xl transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B83B52] dark:border-white/[0.2] dark:shadow-[0_14px_34px_-8px_rgba(0,0,0,0.75)] ${
             embedded ? 'h-[48px] w-[48px] sm:h-[52px] sm:w-[52px]' : 'h-[52px] w-[52px] sm:h-[56px] sm:w-[56px]'
           }`}
         >

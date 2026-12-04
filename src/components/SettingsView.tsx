@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Lock, Moon, ShieldAlert, Sun, Unlink } from 'lucide-react';
+import { Bell, Check, Lock, ShieldAlert, Unlink } from 'lucide-react';
 import { api } from '../lib/api';
+import { triggerHaptic } from '../lib/haptics';
 import {
   type BrowserNotificationPermission,
   sendBrowserNotification,
 } from '../lib/notifications';
+import { type AppThemeId, THEME_PRESETS } from '../lib/theme';
 import { formatRelativeTime } from '../lib/validation';
 import type { DeviceRecord, UserSnapshot } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -13,10 +15,10 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   snapshot: UserSnapshot;
-  darkMode: boolean;
+  themeId: AppThemeId;
   notificationPermission: BrowserNotificationPermission;
   onRequestNotifications: () => Promise<void>;
-  onToggleDarkMode: () => void;
+  onSelectTheme: (themeId: AppThemeId) => void;
   onProfileUpdated: (snapshot: UserSnapshot) => void;
   onLockRoom?: () => void;
   onUnpaired: (snapshot: UserSnapshot) => void;
@@ -25,10 +27,10 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   snapshot,
-  darkMode,
+  themeId,
   notificationPermission,
   onRequestNotifications,
-  onToggleDarkMode,
+  onSelectTheme,
   onProfileUpdated,
   onLockRoom,
   onUnpaired,
@@ -142,7 +144,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Profile */}
-      <section className="rounded-2xl border border-[#E9E6E1] bg-white p-5 dark:border-white/[0.09] dark:bg-[#121216]">
+      <section className="theme-surface rounded-2xl border p-5">
         <h2 className="text-base font-semibold">Your name</h2>
         <form onSubmit={handleSaveProfile} className="mt-4 flex flex-col gap-3 sm:flex-row">
           <div className="flex-1">
@@ -156,13 +158,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               required
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3.5 text-sm outline-none focus:border-[#B83B52] focus:bg-white dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:focus:border-[#F4607E]"
+              className="theme-surface-alt min-h-[44px] w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[#B83B52] dark:focus:border-[#F4607E]"
             />
           </div>
           <button
             type="submit"
             disabled={savingName}
-            className="min-h-[44px] cursor-pointer rounded-xl bg-[#161413] px-5 text-sm font-semibold text-white hover:bg-[#2C2825] disabled:opacity-50 dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+            className="theme-primary-btn min-h-[44px] cursor-pointer rounded-xl px-5 text-sm font-semibold hover:opacity-90 disabled:opacity-50"
           >
             {savingName ? 'Saving...' : 'Save name'}
           </button>
@@ -170,7 +172,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Room Password Lock */}
-      <section className="rounded-2xl border border-[#E9E6E1] bg-white p-5 dark:border-white/[0.09] dark:bg-[#121216]">
+      <section className="theme-surface rounded-2xl border p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FAF9F7] text-[#B83B52] dark:bg-[#19191F] dark:text-[#F4607E]">
@@ -235,25 +237,113 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </form>
       </section>
 
-      {/* Appearance & App */}
-      <section className="divide-y divide-[#E9E6E1] rounded-2xl border border-[#E9E6E1] bg-white dark:divide-white/[0.08] dark:border-white/[0.09] dark:bg-[#121216]">
-        <div className="flex items-center justify-between gap-4 p-5">
-          <div>
-            <p className="text-sm font-medium">Appearance</p>
-            <p className="text-xs text-[#66615C] dark:text-[#9898A2]">
-              {darkMode ? 'Obsidian dark theme enabled' : 'Light theme enabled'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onToggleDarkMode}
-            data-testid="toggle-dark-mode"
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-4 text-sm font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#22222A]"
-          >
-            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
-          </button>
+      {/* Appearance Themes Gallery (Liquid Glass, Midnight Glass, Paper, Obsidian, Rose, Sage) */}
+      <section className="theme-surface rounded-2xl border p-5">
+        <div>
+          <h2 className="text-base font-semibold">Theme &amp; Appearance</h2>
+          <p className="theme-muted-text mt-0.5 text-xs">
+            Choose an optical glass finish or serene paper palette for your private room.
+          </p>
         </div>
+
+        <div
+          data-testid="theme-selector-grid"
+          className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3"
+        >
+          {THEME_PRESETS.map((preset) => {
+            const active = themeId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`theme-option-${preset.id}`}
+                aria-pressed={active}
+                onClick={() => {
+                  triggerHaptic(8);
+                  onSelectTheme(preset.id);
+                }}
+                className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border text-left transition-all active:scale-[0.98] ${
+                  active
+                    ? 'border-[#C82356] ring-2 ring-[#C82356]/30 dark:border-[#FF5E84] dark:ring-[#FF5E84]/35'
+                    : 'border-[#E9E6E1] hover:border-[#B83B52]/50 dark:border-white/[0.12] dark:hover:border-white/30'
+                }`}
+              >
+                {/* Miniature Optical Preview Stage */}
+                <div
+                  className="relative flex h-20 w-full items-center justify-center overflow-hidden p-2.5"
+                  style={{ background: preset.previewBg }}
+                >
+                  {preset.isGlass && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-3 -top-3 h-14 w-14 rounded-full blur-md"
+                      style={{
+                        background: preset.isDark
+                          ? 'radial-gradient(circle, rgba(255,94,132,0.5), rgba(56,189,248,0.28))'
+                          : 'radial-gradient(circle, rgba(244,114,182,0.55), rgba(147,197,253,0.45))',
+                      }}
+                    />
+                  )}
+                  <div
+                    className="relative flex w-full flex-col gap-1.5 rounded-xl border p-2"
+                    style={{
+                      background: preset.previewCard,
+                      borderColor: preset.isDark
+                        ? 'rgba(255,255,255,0.22)'
+                        : preset.isGlass
+                          ? 'rgba(255,255,255,0.85)'
+                          : 'rgba(0,0,0,0.08)',
+                      backdropFilter: preset.isGlass ? 'blur(12px)' : undefined,
+                      boxShadow: preset.isGlass
+                        ? preset.isDark
+                          ? 'inset 0 1px 0 rgba(255,255,255,0.25), 0 8px 18px rgba(0,0,0,0.45)'
+                          : 'inset 0 1px 0 rgba(255,255,255,0.95), 0 8px 18px rgba(15,23,42,0.12)'
+                        : undefined,
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        className="h-1.5 w-8 rounded-full opacity-75"
+                        style={{ backgroundColor: preset.previewInk }}
+                      />
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: preset.previewAccent }}
+                      />
+                    </div>
+                    <span
+                      className="h-1.5 w-12 rounded-full opacity-35"
+                      style={{ backgroundColor: preset.previewInk }}
+                    />
+                  </div>
+
+                  {active && (
+                    <span
+                      className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full shadow-xs"
+                      style={{
+                        backgroundColor: preset.previewAccent,
+                        color: preset.isDark ? '#09090B' : '#FFFFFF',
+                      }}
+                    >
+                      <Check className="h-3 w-3" strokeWidth={2.5} />
+                    </span>
+                  )}
+                </div>
+
+                <div className="theme-surface-alt flex-1 border-t px-3 py-2.5">
+                  <p className="text-xs font-semibold leading-snug">{preset.label}</p>
+                  <p className="theme-muted-text mt-0.5 line-clamp-2 text-[10.5px] leading-snug">
+                    {preset.subtitle}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Notifications & Install */}
+      <section className="theme-surface theme-divider divide-y rounded-2xl border">
 
         <div className="flex items-center justify-between gap-4 p-5">
           <div>
@@ -310,7 +400,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Partner & Connection */}
       {snapshot.room?.partner && (
-        <section className="rounded-2xl border border-[#E9E6E1] bg-white p-5 dark:border-white/[0.09] dark:bg-[#121216]">
+        <section className="theme-surface rounded-2xl border p-5">
           <div className="flex items-center gap-3.5">
             <PartnerPairAvatar
               userName={snapshot.user.displayName}
@@ -361,13 +451,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Connected Devices */}
       {devices.length > 0 && (
-        <section className="rounded-2xl border border-[#E9E6E1] bg-white p-5 dark:border-white/[0.09] dark:bg-[#121216]">
+        <section className="theme-surface rounded-2xl border p-5">
           <h2 className="text-base font-semibold">This device</h2>
-          <ul className="mt-3 divide-y divide-[#E9E6E1] text-sm dark:divide-white/[0.08]">
+          <ul className="theme-divider mt-3 divide-y text-sm">
             {devices.slice(0, 5).map((d) => (
               <li key={d.id} className="flex items-center justify-between py-2.5">
-                <span className="font-medium text-[#161413] dark:text-[#F5F5F7]">{d.device_name}</span>
-                <span className="text-xs text-[#66615C] dark:text-[#9898A2]">
+                <span className="font-medium">{d.device_name}</span>
+                <span className="theme-muted-text text-xs">
                   {formatRelativeTime(d.last_seen)}
                 </span>
               </li>
@@ -377,7 +467,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* Honest Privacy & Security Information */}
-      <section className="rounded-2xl border border-[#E9E6E1] bg-white p-5 text-xs leading-relaxed text-[#66615C] dark:border-white/[0.09] dark:bg-[#121216] dark:text-[#9898A2]">
+      <section className="theme-surface theme-muted-text rounded-2xl border p-5 text-xs leading-relaxed">
         <h2 className="text-sm font-semibold text-[#161413] dark:text-[#F5F5F7]">
           Privacy &amp; security disclosures
         </h2>

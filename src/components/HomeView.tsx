@@ -1,6 +1,5 @@
 import React from 'react';
 import { ArrowRight, Camera, ImagePlus, ShieldCheck } from 'lucide-react';
-import { formatExpirationRemaining, formatRelativeTime } from '../lib/validation';
 import type { PhotoRecord, TransferRecord } from '../types';
 import { DecryptedPhoto } from './DecryptedPhoto';
 import { PartnerPairAvatar } from './PartnerPairAvatar';
@@ -14,8 +13,6 @@ interface HomeViewProps {
   recentPhotos: PhotoRecord[];
   onOpenSend: () => void;
   onOpenCamera: () => void;
-  onViewTransfer: (transferId: string) => void;
-  onOpenInbox: () => void;
   onOpenGallery: () => void;
   onOpenPhotoViewer: (photo: PhotoRecord) => void;
 }
@@ -29,19 +26,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   recentPhotos,
   onOpenSend,
   onOpenCamera,
-  onViewTransfer,
-  onOpenInbox,
   onOpenGallery,
   onOpenPhotoViewer,
 }) => {
-  const latestTransfers = recentTransfers.slice(0, 3);
   const previewPhotos = recentPhotos.slice(0, 9);
   const useBentoHero = previewPhotos.length >= 5;
 
   return (
     <div className="animate-fade-up space-y-8">
       {/* Editorial Partner Hero & Actions */}
-      <section className="rounded-2xl border border-[#E9E6E1] bg-white p-5 shadow-xs dark:border-white/[0.09] dark:bg-[#121216] sm:p-7">
+      <section className="theme-surface rounded-2xl border p-5 sm:p-7">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
           <div className="flex items-start gap-4">
             <PartnerPairAvatar
@@ -50,15 +44,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
               partnerOnline={partnerOnline}
             />
             <div>
-              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#66615C] dark:text-[#9898A2]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#B83B52] dark:text-[#E1566E]" />
+              <p className="theme-muted-text inline-flex items-center gap-1.5 text-xs font-medium">
+                <ShieldCheck className="theme-accent-text h-3.5 w-3.5" />
                 <span>Private room · End-to-end encrypted</span>
               </p>
-              <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-[#161413] dark:text-[#F5F5F7] sm:text-[28px]">
+              <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight sm:text-[28px]">
                 Connected with {partnerName}
               </h1>
-              <p className="mt-1.5 text-sm text-[#66615C] dark:text-[#9898A2]">
-                <span className={partnerOnline ? 'font-medium text-[#B83B52] dark:text-[#E1566E]' : ''}>
+              <p className="theme-muted-text mt-1.5 text-sm">
+                <span className={partnerOnline ? 'theme-accent-text font-medium' : ''}>
                   {partnerOnline ? 'Partner is active now' : 'Synced & encrypted'}
                 </span>
                 <span aria-hidden="true"> · </span>
@@ -81,7 +75,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={onOpenSend}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#161413] px-5 text-sm font-medium text-white transition-colors hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+              className="theme-primary-btn inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium transition-opacity hover:opacity-90"
             >
               <ImagePlus className="h-4 w-4" />
               <span>Send Photos</span>
@@ -89,75 +83,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={onOpenCamera}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-5 text-sm font-medium text-[#161413] transition-colors hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#27262C]"
+              className="theme-surface-alt inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-5 text-sm font-medium transition-opacity hover:opacity-85"
             >
               <Camera className="h-4 w-4" />
               <span>Take Photos</span>
             </button>
           </div>
         </div>
-      </section>
-
-      {/* Recent Inbox Transfers */}
-      <section>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold tracking-tight text-[#161413] dark:text-[#F5F5F7]">
-            Inbox
-          </h2>
-          {recentTransfers.length > 0 && (
-            <button
-              type="button"
-              onClick={onOpenInbox}
-              className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-[#B83B52] hover:underline dark:text-[#E1566E]"
-            >
-              <span>All transfers</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        {latestTransfers.length === 0 ? (
-          <div className="rounded-2xl border border-[#E9E6E1] bg-white px-5 py-7 text-center dark:border-white/[0.09] dark:bg-[#121216]">
-            <p className="text-sm text-[#66615C] dark:text-[#9898A2]">
-              No transfers yet. Send your first batch of photos above.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-[#E9E6E1] overflow-hidden rounded-2xl border border-[#E9E6E1] bg-white dark:divide-[#26252B] dark:border-white/[0.09] dark:bg-[#121216]">
-            {latestTransfers.map((tr) => (
-              <div
-                key={tr.id}
-                className="flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-[#FAF9F7]/70 dark:hover:bg-[#1A191F] sm:px-5"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-[#161413] dark:text-[#F5F5F7]">
-                    {tr.transfer_name || 'Private photos'}
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#66615C] dark:text-[#9898A2]">
-                    <span>From {tr.sender_name}</span>
-                    <span aria-hidden="true"> · </span>
-                    <span className="tabular-nums">{tr.photo_count} photo{tr.photo_count === 1 ? '' : 's'}</span>
-                    <span aria-hidden="true"> · </span>
-                    <span>{formatRelativeTime(tr.created_at)}</span>
-                    {tr.expires_at && (
-                      <>
-                        <span aria-hidden="true"> · </span>
-                        <span>{formatExpirationRemaining(tr.expires_at)}</span>
-                      </>
-                    )}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onViewTransfer(tr.id)}
-                  className="min-h-[40px] shrink-0 rounded-xl border border-[#E9E6E1] bg-[#FAF9F7] px-3.5 text-xs font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:bg-[#19191F] dark:text-[#F5F5F7] dark:hover:bg-[#27262C]"
-                >
-                  View
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       {/* Recent Photos Bento / Gallery Grid */}
@@ -179,27 +111,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         {previewPhotos.length === 0 ? (
-          <div className="overflow-hidden rounded-2xl border border-[#E9E6E1] bg-white dark:border-white/[0.09] dark:bg-[#121216]">
+          <div className="theme-surface overflow-hidden rounded-2xl border">
             <div className="grid items-center gap-4 sm:grid-cols-12">
               <div className="aspect-[16/9] w-full overflow-hidden bg-gradient-to-br from-[#F3EFE9] to-[#E2D8CE] dark:from-[#1E1C20] dark:to-[#121114] sm:col-span-5">
                 <img
-                  src="/src/assets/images/empty_gallery_moment_1795812533698.jpg"
-                  alt="Film camera and blank cotton photo prints resting in warm light"
-                  className="h-full w-full object-cover"
+                  src="/assets/aistudio/313179507ebdc1ae60db9838a90ce3b0_8cfd7f95.jpg"
+                  alt="Couple embracing beside a river at golden sunset"
+                  className="h-full w-full object-cover object-[center_55%]"
                 />
               </div>
               <div className="space-y-2 p-5 sm:col-span-7 sm:px-6">
-                <p className="font-display text-lg font-semibold text-[#161413] dark:text-[#F5F5F7]">
+                <p className="font-display text-lg font-semibold">
                   Your shared gallery starts here
                 </p>
-                <p className="text-sm leading-relaxed text-[#66615C] dark:text-[#9898A2]">
+                <p className="theme-muted-text text-sm leading-relaxed">
                   Photos shared between you and {partnerName} are encrypted before upload and appear right away.
                 </p>
                 <div className="flex flex-wrap gap-2.5 pt-2">
                   <button
                     type="button"
                     onClick={onOpenSend}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#161413] px-4 text-xs font-semibold text-white hover:bg-[#2C2825] dark:bg-[#F5F5F7] dark:text-[#09090B] dark:hover:bg-white"
+                    className="theme-primary-btn inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-semibold hover:opacity-90"
                   >
                     <ImagePlus className="h-3.5 w-3.5" />
                     <span>Select photos</span>
@@ -207,7 +139,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenCamera}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E9E6E1] px-4 text-xs font-medium text-[#161413] hover:bg-[#F3F0EC] dark:border-white/[0.09] dark:text-[#F5F5F7]"
+                    className="theme-surface-alt inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border px-4 text-xs font-medium hover:opacity-85"
                   >
                     <Camera className="h-3.5 w-3.5" />
                     <span>Take photo</span>
