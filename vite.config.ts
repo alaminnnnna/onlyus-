@@ -48,7 +48,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           // Never cache private API routes, WebSockets, or unbundled assets as HTML fallback
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/src\/assets\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/assets\//, /^\/src\/assets\//],
           globPatterns: ['**/*.{js,css,html,svg,woff,woff2}'],
           runtimeCaching: [
             {

@@ -10,6 +10,8 @@ interface ToastItem {
   id: string;
   message: string;
   tone?: 'info' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 interface AppLayoutProps {
@@ -269,14 +271,38 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                   : 'border-[#E9E6E1] bg-white text-[#161413] dark:border-white/[0.1] dark:bg-[#121216] dark:text-[#F5F5F7]'
               }`}
             >
-              <span>{toast.message}</span>
-              <button
-                type="button"
-                onClick={() => onDismissToast(toast.id)}
-                className="text-xs font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2]"
+              <span
+                onClick={() => {
+                  if (toast.onAction) {
+                    toast.onAction();
+                    onDismissToast(toast.id);
+                  }
+                }}
+                className={toast.onAction ? 'cursor-pointer font-medium' : ''}
               >
-                Dismiss
-              </button>
+                {toast.message}
+              </span>
+              <div className="flex shrink-0 items-center gap-2.5">
+                {toast.onAction && toast.actionLabel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toast.onAction?.();
+                      onDismissToast(toast.id);
+                    }}
+                    className="cursor-pointer rounded-lg bg-[#161413] px-2.5 py-1 text-xs font-semibold text-white hover:opacity-90 dark:bg-[#F5F5F7] dark:text-[#09090B]"
+                  >
+                    {toast.actionLabel}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDismissToast(toast.id)}
+                  className="cursor-pointer text-xs font-medium text-[#66615C] hover:text-[#161413] dark:text-[#9898A2]"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           ))}
         </div>

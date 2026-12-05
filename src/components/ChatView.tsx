@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Camera,
   Check,
+  CheckCheck,
   Copy,
   ImagePlus,
   Lock,
@@ -36,6 +37,9 @@ interface ChatViewProps {
   messages: ChatMessageRecord[];
   onDockHiddenChange?: (hidden: boolean) => void;
   onTypingChange?: (isTyping: boolean) => void;
+  onOptimisticMessageAdd?: (msg: ChatMessageRecord) => void;
+  onOptimisticMessageResolve?: (tempId: string, saved: ChatMessageRecord) => void;
+  onOptimisticMessageFail?: (tempId: string) => void;
   onMessageSent: (msg: ChatMessageRecord) => void;
   onMessageDeleted: (messageId: string) => void;
   onOpenCamera: () => void;
@@ -66,12 +70,16 @@ function formatDayLabel(iso: string): string {
 export const ChatView: React.FC<ChatViewProps> = ({
   currentUserId,
   partnerName,
+  partnerOnline = false,
   partnerTyping = false,
   dockHidden = false,
   roomKey,
   messages,
   onDockHiddenChange,
   onTypingChange,
+  onOptimisticMessageAdd,
+  onOptimisticMessageResolve,
+  onOptimisticMessageFail,
   onMessageSent,
   onMessageDeleted,
   onOpenCamera,
@@ -79,7 +87,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onToast,
 }) => {
   const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
   const [showEmojis, setShowEmojis] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [replyTarget, setReplyTarget] = useState<ChatReplyPreview | null>(null);
@@ -98,6 +105,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const typingTimerRef = useRef<number | null>(null);
   const sentTypingTrueRef = useRef(false);
   const programmaticScrollUntilRef = useRef(0);
+  const decryptedRef = useRef<Record<string, string>>({});
+  const didInitialScrollRef = useRef(false);
+
+  useEffect(() => {
+    decryptedRef.current = decryptedMap;
+  }, [decryptedMap]);
 
   useEffect(() => {
     dockHiddenRef.current = dockHidden;
@@ -107,19 +120,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
     if (!roomKey || messages.length === 0) return;
     let cancelled = false;
 
-    const decryptMissing = async () => {
-      const pending = messages.filter((m) => !(m.id in decryptedMap));
-      if (pending.length === 0) return;
+    const pending = messages.filter((m) => !(m.id in decryptedRef.current));
+    if (pending.length === 0) return;
 
-      const entries: Array<[string, string]> = [];
-      for (const msg of pending) {
-        try {
-          const plain = await decryptTextWithRoomKey(roomKey, msg.ciphertext, msg.iv);
-          entries.push([msg.id, plain]);
-        } catch {
-          entries.push([msg.id, '[Unable to decrypt message]']);
-        }
-      }
+    const decryptMissing = async () => {
+      const entries = await Promise.all(
+        pending.map(async (msg): Promise<[string, string]> => {
+          try {
+            const plain = await decryptTextWithRoomKey(roomKey, msg.ciphertext, msg.iv);
+            return [msg.id, plain];
+          } catch {
+            return [msg.id, '[Unable to decrypt message]'];
+          }
+        }),
+      );
 
       if (!cancelled && entries.length > 0) {
         setDecryptedMap((prev) => ({
@@ -133,11 +147,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [messages, roomKey, decryptedMap]);
+  }, [messages, roomKey]);
 
   useEffect(() => {
+    if (messages.length === 0 && !partnerTyping) return;
     programmaticScrollUntilRef.current = Date.now() + 600;
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const behavior: ScrollBehavior = didInitialScrollRef.current ? 'smooth' : 'auto';
+    didInitialScrollRef.current = true;
+    listEndRef.current?.scrollIntoView({ behavior, block: 'end' });
   }, [messages.length, partnerTyping]);
 
   // Smoothly auto-adjust floating dock state when typing or blurring
@@ -220,13 +237,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const sendRawText = async (content: string, reply?: ChatReplyPreview | null) => {
     const trimmed = content.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed) return;
     if (!roomKey) {
       onToast('Encryption key is still loading. Wait a moment and retry.', 'error');
       return;
     }
 
-    setSending(true);
     setText('');
     setReplyTarget(null);
     setShowEmojis(false);
@@ -236,19 +252,45 @@ export const ChatView: React.FC<ChatViewProps> = ({
       onDockHiddenChange?.(false);
     }
 
+    const tempId = `temp-${crypto.randomUUID()}`;
     try {
       const payloadPlain = encodeChatEnvelope(trimmed, reply);
       const { ciphertextB64, ivB64 } = await encryptTextWithRoomKey(roomKey, payloadPlain);
 
+      const optimisticMsg: ChatMessageRecord = {
+        id: tempId,
+        room_id: messages[0]?.room_id ?? '',
+        sender_id: currentUserId,
+        sender_name: 'You',
+        ciphertext: ciphertextB64,
+        iv: ivB64,
+        reply_to_photo_id: null,
+        seen_at: null,
+        created_at: new Date().toISOString(),
+        optimisticStatus: 'sending',
+      };
+
+      setDecryptedMap((prev) => ({ ...prev, [tempId]: payloadPlain }));
+      if (onOptimisticMessageAdd) {
+        onOptimisticMessageAdd(optimisticMsg);
+      }
+
       const res = await api.sendMessage({ ciphertext: ciphertextB64, iv: ivB64 });
-      setDecryptedMap((prev) => ({ ...prev, [res.message.id]: payloadPlain }));
-      onMessageSent(res.message);
+      setDecryptedMap((prev) => {
+        const next = { ...prev, [res.message.id]: payloadPlain };
+        delete next[tempId];
+        return next;
+      });
+      if (onOptimisticMessageResolve) {
+        onOptimisticMessageResolve(tempId, res.message);
+      } else {
+        onMessageSent(res.message);
+      }
     } catch (err) {
+      onOptimisticMessageFail?.(tempId);
       setText(trimmed);
       if (reply) setReplyTarget(reply);
       onToast(err instanceof Error ? err.message : 'Could not send message.', 'error');
-    } finally {
-      setSending(false);
     }
   };
 
@@ -289,6 +331,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setActiveActionMsgId(null);
   };
 
+  const latestMyMsgId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].sender_id === currentUserId) {
+        return messages[i].id;
+      }
+    }
+    return null;
+  }, [messages, currentUserId]);
+
   const groupedMessages = useMemo(() => {
     return messages.map((msg, idx) => {
       const prev = messages[idx - 1];
@@ -302,13 +353,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
       return {
         msg,
         isMine,
+        isLatestMine: isMine && msg.id === latestMyMsgId,
         isGroupStart: showDayDivider || !prevSame,
         isGroupEnd: !nextSame || (next ? formatDayLabel(next.created_at) !== dayLabel : true),
         showDayDivider,
         dayLabel,
       };
     });
-  }, [messages, currentUserId]);
+  }, [messages, currentUserId, latestMyMsgId]);
 
   return (
     <div
@@ -363,7 +415,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         ) : (
           <div className="mx-auto w-full max-w-4xl space-y-1">
             {groupedMessages.map(
-              ({ msg, isMine, isGroupStart, isGroupEnd, showDayDivider, dayLabel }) => {
+              ({ msg, isMine, isLatestMine, isGroupStart, isGroupEnd, showDayDivider, dayLabel }) => {
                 const rawPlain = decryptedMap[msg.id] ?? 'Decrypting...';
                 const decoded = decodeChatEnvelope(rawPlain);
                 const reaction = reactionsMap[msg.id] || '';
@@ -504,14 +556,44 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </div>
                       </div>
 
-                      {isGroupEnd && (
-                        <span
-                          className={`theme-muted-text px-1 text-[10px] ${
+                      {(isGroupEnd || isLatestMine) && (
+                        <div
+                          className={`theme-muted-text flex items-center gap-1.5 px-1 text-[10px] ${
                             reaction ? 'mt-2.5' : 'mt-1'
                           }`}
                         >
-                          {formatRelativeTime(msg.created_at)}
-                        </span>
+                          {isGroupEnd && <span>{formatRelativeTime(msg.created_at)}</span>}
+                          {isLatestMine && (
+                            <span
+                              data-testid="chat-read-receipt"
+                              className={`inline-flex items-center gap-0.5 font-medium ${
+                                msg.seen_at
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'theme-muted-text'
+                              }`}
+                            >
+                              {isGroupEnd && <span aria-hidden="true">·</span>}
+                              {msg.optimisticStatus === 'sending' ? (
+                                <span>Sending...</span>
+                              ) : msg.seen_at ? (
+                                <>
+                                  <CheckCheck className="h-3 w-3" />
+                                  <span>Seen</span>
+                                </>
+                              ) : partnerOnline ? (
+                                <>
+                                  <CheckCheck className="h-3 w-3 opacity-70" />
+                                  <span>Delivered</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Check className="h-3 w-3 opacity-70" />
+                                  <span>Sent</span>
+                                </>
+                              )}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </motion.div>
                   </React.Fragment>
@@ -706,7 +788,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             <motion.button
               type="submit"
-              disabled={!text.trim() || sending || !roomKey}
+              disabled={!text.trim() || !roomKey}
               onMouseDown={(e) => e.preventDefault()}
               whileTap={{ scale: 0.9 }}
               transition={{ type: 'spring', stiffness: 520, damping: 24 }}

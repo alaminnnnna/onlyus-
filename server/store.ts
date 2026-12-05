@@ -207,6 +207,7 @@ const SCHEMA_STATEMENTS = (binaryType: 'BLOB' | 'BYTEA') => [
     ciphertext TEXT NOT NULL,
     iv TEXT NOT NULL,
     reply_to_photo_id TEXT,
+    seen_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_id, created_at ASC)`,
@@ -250,6 +251,11 @@ async function initStoreInternal(): Promise<void> {
       `ALTER TABLE couple_rooms ADD COLUMN IF NOT EXISTS passkey_expires_at TEXT`,
       [],
     );
+    await runPgQuery(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS seen_at TEXT`, []);
+    await runPgQuery(
+      `CREATE INDEX IF NOT EXISTS idx_messages_room_seen ON messages(room_id, sender_id, seen_at)`,
+      [],
+    );
     return;
   }
 
@@ -265,6 +271,13 @@ async function initStoreInternal(): Promise<void> {
   if (!cols.some((c) => c.name === 'favorite')) {
     sqliteInstance.exec(`ALTER TABLE photos ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0`);
   }
+  const msgCols = sqliteInstance.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>;
+  if (!msgCols.some((c) => c.name === 'seen_at')) {
+    sqliteInstance.exec(`ALTER TABLE messages ADD COLUMN seen_at TEXT`);
+  }
+  sqliteInstance.exec(
+    `CREATE INDEX IF NOT EXISTS idx_messages_room_seen ON messages(room_id, sender_id, seen_at)`,
+  );
   const roomCols = sqliteInstance.prepare(`PRAGMA table_info(couple_rooms)`).all() as Array<{ name: string }>;
   for (const colName of [
     'room_password_hash',

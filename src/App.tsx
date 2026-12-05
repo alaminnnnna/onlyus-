@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AppLayout } from './components/AppLayout';
 import { CameraCaptureView } from './components/CameraCaptureView';
@@ -38,6 +38,7 @@ import {
   requestBrowserNotificationPermission,
   sendBrowserNotification,
 } from './lib/notifications';
+import { buildPairedRouteUrl, parsePairedRoute } from './lib/routing';
 import {
   type AppThemeId,
   getThemeMeta,
@@ -60,17 +61,32 @@ interface ToastItem {
   id: string;
   message: string;
   tone?: 'info' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
+const DRAFT_NAME_STORAGE_KEY = 'onlyus_draft_display_name';
+
 export default function App() {
+  const initialRoute = useMemo(() => {
+    try {
+      return `${window.location.pathname}${window.location.search}` || '/';
+    } catch {
+      return '/';
+    }
+  }, []);
+  const initialPaired = useMemo(() => parsePairedRoute(initialRoute), [initialRoute]);
+
   const [booting, setBooting] = useState(true);
   const [snapshot, setSnapshot] = useState<UserSnapshot | null>(null);
   const [privateKey, setPrivateKey] = useState<CryptoKey | null>(null);
   const [roomKey, setRoomKey] = useState<CryptoKey | null>(null);
 
-  const [activeTab, setActiveTab] = useState<AppTab>('home');
-  const [activeWorkflow, setActiveWorkflow] = useState<ActiveWorkflow>('none');
-  const [activeTransferFilter, setActiveTransferFilter] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<AppTab>(initialPaired.tab);
+  const [activeWorkflow, setActiveWorkflow] = useState<ActiveWorkflow>(initialPaired.workflow);
+  const [activeTransferFilter, setActiveTransferFilter] = useState<string | null>(
+    initialPaired.transferId,
+  );
 
   const [transfers, setTransfers] = useState<TransferRecord[]>([]);
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
@@ -90,13 +106,7 @@ export default function App() {
 
   const [wsConnected, setWsConnected] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [routeLocation, setRouteLocation] = useState<string>(() => {
-    try {
-      return `${window.location.pathname}${window.location.search}`;
-    } catch {
-      return '/';
-    }
-  });
+  const [routeLocation, setRouteLocation] = useState<string>(initialRoute);
   const [themeId, setThemeId] = useState<AppThemeId>(() => {
     try {
       return resolveInitialTheme(
@@ -129,17 +139,31 @@ export default function App() {
     failed: 0,
     isBusy: false,
   });
+
   const lastNotifyTransferRef = useRef<Set<string>>(new Set());
   const lastNotifyCompletedTransferRef = useRef<Set<string>>(new Set());
+  const knownMessageIdsRef = useRef<Set<string> | null>(null);
+  const knownTransferIdsRef = useRef<Set<string> | null>(null);
+  const notifiedMessageIdsRef = useRef<Set<string>>(new Set());
+  const markingSeenInFlightRef = useRef(false);
+
+  const snapshotRef = useRef<UserSnapshot | null>(snapshot);
+  const photosRef = useRef<PhotoRecord[]>(photos);
   const activeTabRef = useRef<AppTab>(activeTab);
   const activeWorkflowRef = useRef<ActiveWorkflow>(activeWorkflow);
+  const activeTransferFilterRef = useRef<string | null>(activeTransferFilter);
+  const pendingViewerPhotoIdRef = useRef<string | null>(initialPaired.photoId);
+  const inAppHistoryDepthRef = useRef<number>(0);
   const prevRoomStatusRef = useRef<string | null>(null);
   const typingClearTimerRef = useRef<number | null>(null);
 
+  snapshotRef.current = snapshot;
+  photosRef.current = photos;
+  activeTabRef.current = activeTab;
+  activeWorkflowRef.current = activeWorkflow;
+  activeTransferFilterRef.current = activeTransferFilter;
 
   useEffect(() => {
-    activeTabRef.current = activeTab;
-    activeWorkflowRef.current = activeWorkflow;
     if (activeTab === 'chat' && activeWorkflow === 'none') {
       setUnreadChatCount(0);
     } else {
@@ -166,12 +190,13 @@ export default function App() {
   const navigateRoute = useCallback((nextPath: string, replace = false) => {
     const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
     try {
-      const current = `${window.location.pathname}${window.location.search}`;
+      const current = `${window.location.pathname}${window.location.search}` || '/';
       if (current !== normalized) {
         if (replace) {
           window.history.replaceState({}, '', normalized);
         } else {
           window.history.pushState({}, '', normalized);
+          inAppHistoryDepthRef.current += 1;
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
       }
@@ -181,28 +206,131 @@ export default function App() {
     }
   }, []);
 
+  const navigatePaired = useCallback(
+    (
+      next: {
+        tab: AppTab;
+        workflow?: ActiveWorkflow;
+        transferId?: string | null;
+        photoId?: string | null;
+      },
+      replace = false,
+    ) => {
+      const workflow = next.workflow ?? 'none';
+      const transferId =
+        next.tab === 'photos' && workflow === 'none' ? (next.transferId ?? null) : null;
+      const photoId = workflow === 'none' ? (next.photoId ?? null) : null;
+
+      setActiveWorkflow(workflow);
+      setActiveTab(next.tab);
+      setActiveTransferFilter(transferId);
+      if (next.tab === 'chat' && workflow === 'none') {
+        setUnreadChatCount(0);
+      }
+
+      const targetUrl = buildPairedRouteUrl({
+        tab: next.tab,
+        workflow,
+        transferId,
+        photoId,
+      });
+      navigateRoute(targetUrl, replace);
+    },
+    [navigateRoute],
+  );
+
+  // Sync app UI (tabs, camera/send workflows, gallery filters, photo modal) cleanly on browser Back/Forward
   useEffect(() => {
     const handlePopState = () => {
+      let nextLoc = '/';
       try {
-        setRouteLocation(`${window.location.pathname}${window.location.search}`);
+        nextLoc = `${window.location.pathname}${window.location.search}` || '/';
       } catch {
-        setRouteLocation('/');
+        nextLoc = '/';
+      }
+      inAppHistoryDepthRef.current = Math.max(0, inAppHistoryDepthRef.current - 1);
+      setRouteLocation(nextLoc);
+
+      if (snapshotRef.current?.room?.status === 'active') {
+        const parsed = parsePairedRoute(nextLoc);
+        setActiveWorkflow(parsed.workflow);
+        setActiveTab(parsed.tab);
+        setActiveTransferFilter(parsed.transferId);
+        if (parsed.tab === 'chat' && parsed.workflow === 'none') {
+          setUnreadChatCount(0);
+        }
+
+        if (parsed.photoId) {
+          const match = photosRef.current.find((p) => p.id === parsed.photoId);
+          if (match) {
+            const scoped = parsed.transferId
+              ? photosRef.current.filter((p) => p.transfer_id === parsed.transferId)
+              : photosRef.current;
+            setViewerState({
+              photo: match,
+              list: scoped.length > 0 ? scoped : photosRef.current,
+            });
+            pendingViewerPhotoIdRef.current = null;
+          } else {
+            pendingViewerPhotoIdRef.current = parsed.photoId;
+          }
+        } else {
+          pendingViewerPhotoIdRef.current = null;
+          setViewerState(null);
+        }
       }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const addToast = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
-    const id = crypto.randomUUID();
-    setToasts([{ id, message, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
-  }, []);
+  const addToast = useCallback(
+    (
+      message: string,
+      tone: 'info' | 'error' = 'info',
+      options?: { actionLabel?: string; onAction?: () => void },
+    ) => {
+      const id = crypto.randomUUID();
+      setToasts((prev) => [
+        ...prev.slice(-2),
+        {
+          id,
+          message,
+          tone,
+          actionLabel: options?.actionLabel,
+          onAction: options?.onAction,
+        },
+      ]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3800);
+    },
+    [],
+  );
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const resetRoomState = useCallback(() => {
+    setTransfers([]);
+    setPhotos([]);
+    setMessages([]);
+    setUnreadChatCount(0);
+    setRoomKey(null);
+    setRoomUnlocked(true);
+    setViewerState(null);
+    pendingViewerPhotoIdRef.current = null;
+    knownMessageIdsRef.current = null;
+    knownTransferIdsRef.current = null;
+    notifiedMessageIdsRef.current.clear();
+    lastNotifyTransferRef.current.clear();
+    lastNotifyCompletedTransferRef.current.clear();
+    try {
+      window.sessionStorage.removeItem(DRAFT_NAME_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
   const handleUpdateCameraPrefs = useCallback((next: CameraPreferences) => {
@@ -236,27 +364,65 @@ export default function App() {
       }
 
       if (skipped > 0) {
-        addToast(`${skipped} unsupported or oversized file${skipped === 1 ? '' : 's'} skipped.`, 'error');
+        addToast(
+          `${skipped} unsupported or oversized file${skipped === 1 ? '' : 's'} skipped.`,
+          'error',
+        );
       }
       if (validDrafts.length > 0) {
         setDrafts((prev) => [...prev, ...validDrafts].slice(0, MAX_BATCH_FILES));
-        setActiveWorkflow('send');
+        navigatePaired({
+          tab: activeTabRef.current,
+          workflow: 'send',
+          transferId: activeTransferFilterRef.current,
+        });
       }
     },
-    [addToast],
+    [addToast, navigatePaired],
   );
 
   const handleOpenSendDirectPicker = useCallback(() => {
     if (drafts.length > 0) {
-      setActiveWorkflow('send');
+      navigatePaired({
+        tab: activeTabRef.current,
+        workflow: 'send',
+        transferId: activeTransferFilterRef.current,
+      });
       return;
     }
     if (directPickerInputRef.current) {
       directPickerInputRef.current.click();
     } else {
-      setActiveWorkflow('send');
+      navigatePaired({
+        tab: activeTabRef.current,
+        workflow: 'send',
+        transferId: activeTransferFilterRef.current,
+      });
     }
-  }, [drafts.length]);
+  }, [drafts.length, navigatePaired]);
+
+  const handleOpenCameraWorkflow = useCallback(() => {
+    navigatePaired({
+      tab: activeTabRef.current,
+      workflow: 'camera',
+      transferId: activeTransferFilterRef.current,
+    });
+  }, [navigatePaired]);
+
+  const handleCloseWorkflow = useCallback(() => {
+    if (inAppHistoryDepthRef.current > 0 && activeWorkflowRef.current !== 'none') {
+      window.history.back();
+    } else {
+      navigatePaired(
+        {
+          tab: activeTabRef.current,
+          workflow: 'none',
+          transferId: activeTransferFilterRef.current,
+        },
+        true,
+      );
+    }
+  }, [navigatePaired]);
 
   const handleRequestNotifications = useCallback(async () => {
     const result = await requestBrowserNotificationPermission();
@@ -279,21 +445,219 @@ export default function App() {
     }
   }, []);
 
+  const markPartnerMessagesSeen = useCallback(
+    async (candidateMessages: ChatMessageRecord[], userId: string) => {
+      if (markingSeenInFlightRef.current) return;
+      const hasUnseen = candidateMessages.some(
+        (m) => m.sender_id !== userId && !m.seen_at && !m.id.startsWith('temp-'),
+      );
+      if (!hasUnseen) return;
+
+      markingSeenInFlightRef.current = true;
+      try {
+        const res = await api.markMessagesSeen();
+        if (res.seenIds.length > 0 && res.seenAt) {
+          const seenAt = res.seenAt;
+          const seenIdSet = new Set(res.seenIds);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.sender_id !== userId && !m.seen_at && seenIdSet.has(m.id)
+                ? { ...m, seen_at: seenAt }
+                : m,
+            ),
+          );
+        }
+      } catch {
+        // Non-fatal
+      } finally {
+        markingSeenInFlightRef.current = false;
+      }
+    },
+    [],
+  );
+
   const loadRoomData = useCallback(async () => {
+    if (snapshotRef.current?.room?.status !== 'active') return;
     try {
       const [trRes, phRes, msgRes] = await Promise.all([
         api.listTransfers(),
         api.listPhotos({ limit: 60, offset: 0 }),
         api.listMessages(100),
       ]);
+
+      const currentUserId = snapshotRef.current?.user.id;
+      const viewingChat =
+        activeTabRef.current === 'chat' && activeWorkflowRef.current === 'none';
+
+      // Baseline diff detection for partner messages that arrived via reconnect or fallback poll
+      if (knownMessageIdsRef.current === null) {
+        knownMessageIdsRef.current = new Set(msgRes.messages.map((m) => m.id));
+        if (currentUserId && !viewingChat) {
+          const initialUnseen = msgRes.messages.filter(
+            (m) => m.sender_id !== currentUserId && !m.seen_at,
+          ).length;
+          if (initialUnseen > 0) {
+            setUnreadChatCount((prev) => Math.max(prev, initialUnseen));
+          }
+        }
+      } else if (currentUserId) {
+        const known = knownMessageIdsRef.current;
+        const freshPartnerMsgs = msgRes.messages.filter(
+          (m) => m.sender_id !== currentUserId && !known.has(m.id),
+        );
+        for (const m of msgRes.messages) {
+          known.add(m.id);
+        }
+
+        for (const fresh of freshPartnerMsgs) {
+          if (notifiedMessageIdsRef.current.has(fresh.id)) continue;
+          notifiedMessageIdsRef.current.add(fresh.id);
+          if (!viewingChat) {
+            setUnreadChatCount((c) => c + 1);
+            addToast(`${fresh.sender_name || 'Partner'} sent a private message.`, 'info', {
+              actionLabel: 'Reply',
+              onAction: () => navigatePaired({ tab: 'chat', workflow: 'none' }),
+            });
+          }
+          if (!viewingChat || document.visibilityState !== 'visible' || !document.hasFocus()) {
+            const note = buildBrowserNotificationPayload({
+              type: 'message',
+              senderName: fresh.sender_name,
+            });
+            void sendBrowserNotification({
+              ...note,
+              onClick: () => {
+                navigatePaired({ tab: 'chat', workflow: 'none' });
+                setUnreadChatCount(0);
+              },
+            });
+          }
+        }
+      }
+
+      // Baseline diff detection for completed partner photo batches arriving via reconnect/poll
+      if (knownTransferIdsRef.current === null) {
+        knownTransferIdsRef.current = new Set(
+          trRes.transfers.filter((t) => t.status === 'completed').map((t) => t.id),
+        );
+      } else if (currentUserId) {
+        const knownTr = knownTransferIdsRef.current;
+        for (const tr of trRes.transfers) {
+          if (tr.status !== 'completed') continue;
+          const wasKnown = knownTr.has(tr.id);
+          knownTr.add(tr.id);
+          if (
+            !wasKnown &&
+            tr.sender_id !== currentUserId &&
+            tr.photo_count > 0 &&
+            !lastNotifyCompletedTransferRef.current.has(tr.id)
+          ) {
+            lastNotifyCompletedTransferRef.current.add(tr.id);
+            addToast(
+              `Received ${tr.photo_count} new photo${tr.photo_count === 1 ? '' : 's'}.`,
+              'info',
+              {
+                actionLabel: 'View',
+                onAction: () =>
+                  navigatePaired({ tab: 'photos', workflow: 'none', transferId: tr.id }),
+              },
+            );
+            const viewingInboxOrPhotos =
+              (activeTabRef.current === 'inbox' || activeTabRef.current === 'photos') &&
+              activeWorkflowRef.current === 'none' &&
+              document.visibilityState === 'visible' &&
+              document.hasFocus();
+            if (!viewingInboxOrPhotos) {
+              const note = buildBrowserNotificationPayload({
+                type: 'snap',
+                senderName: tr.sender_name,
+                photoCount: tr.photo_count,
+              });
+              void sendBrowserNotification({
+                ...note,
+                onClick: () => {
+                  navigatePaired({ tab: 'photos', workflow: 'none', transferId: tr.id });
+                },
+              });
+            }
+          }
+        }
+      }
+
       setTransfers(trRes.transfers);
       setPhotos(phRes.photos);
-      setMessages(msgRes.messages);
+      setMessages((prev) => {
+        const pendingOptimistic = prev.filter(
+          (m) =>
+            m.id.startsWith('temp-') &&
+            !msgRes.messages.some((srv) => srv.sender_id === m.sender_id && srv.iv === m.iv),
+        );
+        return [...msgRes.messages, ...pendingOptimistic];
+      });
       setHasMorePhotos(phRes.photos.length >= 60);
     } catch {
       // Room may not be active yet
     }
-  }, []);
+  }, [addToast, navigatePaired]);
+
+  const openPhotoViewer = useCallback(
+    (photo: PhotoRecord, list: PhotoRecord[]) => {
+      pendingViewerPhotoIdRef.current = null;
+      setViewerState({ photo, list });
+      navigatePaired({
+        tab: activeTabRef.current,
+        workflow: 'none',
+        transferId: activeTransferFilterRef.current,
+        photoId: photo.id,
+      });
+    },
+    [navigatePaired],
+  );
+
+  const closePhotoViewer = useCallback(() => {
+    pendingViewerPhotoIdRef.current = null;
+    setViewerState(null);
+    void loadRoomData();
+    try {
+      const currentParsed = parsePairedRoute(
+        `${window.location.pathname}${window.location.search}`,
+      );
+      if (currentParsed.photoId) {
+        if (inAppHistoryDepthRef.current > 0) {
+          window.history.back();
+        } else {
+          navigateRoute(
+            buildPairedRouteUrl({
+              tab: activeTabRef.current,
+              workflow: activeWorkflowRef.current,
+              transferId: activeTransferFilterRef.current,
+              photoId: null,
+            }),
+            true,
+          );
+        }
+      }
+    } catch {
+      // Ignore history errors
+    }
+  }, [loadRoomData, navigateRoute]);
+
+  // Restore ?photo=<id> modal automatically once photos finish loading on refresh
+  useEffect(() => {
+    const pendingPhotoId = pendingViewerPhotoIdRef.current;
+    if (!pendingPhotoId || photos.length === 0) return;
+    const found = photos.find((p) => p.id === pendingPhotoId);
+    if (found) {
+      const scoped = activeTransferFilter
+        ? photos.filter((p) => p.transfer_id === activeTransferFilter)
+        : photos;
+      setViewerState({
+        photo: found,
+        list: scoped.length > 0 ? scoped : photos,
+      });
+      pendingViewerPhotoIdRef.current = null;
+    }
+  }, [photos, activeTransferFilter]);
 
   // Unwrap or restore room AES-256-GCM key whenever active room is present
   useEffect(() => {
@@ -364,9 +728,6 @@ export default function App() {
           setRoomUnlocked(true);
         }
         prevRoomStatusRef.current = snap.room?.status ?? null;
-        if (snap.room?.status === 'pending' && window.location.pathname === '/') {
-          navigateRoute(snap.room.role === 'creator' ? '/create' : '/join', true);
-        }
         setSnapshot(snap);
 
         const key = await getStoredPrivateKey(snap.user.id);
@@ -391,14 +752,56 @@ export default function App() {
     };
   }, []);
 
+  // Mark partner messages seen automatically while Chat tab is actively visible & unlocked
+  useEffect(() => {
+    if (
+      !snapshot?.user.id ||
+      snapshot.room?.status !== 'active' ||
+      !roomUnlocked ||
+      activeTab !== 'chat' ||
+      activeWorkflow !== 'none'
+    ) {
+      return;
+    }
+
+    const triggerSeenIfVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void markPartnerMessagesSeen(messages, snapshot.user.id);
+      }
+    };
+
+    triggerSeenIfVisible();
+    window.addEventListener('focus', triggerSeenIfVisible);
+    document.addEventListener('visibilitychange', triggerSeenIfVisible);
+    return () => {
+      window.removeEventListener('focus', triggerSeenIfVisible);
+      document.removeEventListener('visibilitychange', triggerSeenIfVisible);
+    };
+  }, [
+    snapshot?.user.id,
+    snapshot?.room?.status,
+    roomUnlocked,
+    activeTab,
+    activeWorkflow,
+    messages,
+    markPartnerMessagesSeen,
+  ]);
+
   // Refresh state smoothly when returning to app/tab on mobile
   useEffect(() => {
     if (!snapshot?.user.id) return;
     const onFocusOrVisible = () => {
       setNotificationPermission(getBrowserNotificationPermission());
       if (document.visibilityState === 'visible') {
-        void api.getMe().then(setSnapshot).catch(() => {});
-        void loadRoomData();
+        void api
+          .getMe()
+          .then((updated) => {
+            setSnapshot(updated);
+            if (updated.room?.status === 'active') {
+              void loadRoomData();
+            }
+          })
+          .catch(() => {});
       }
     };
     window.addEventListener('online', onFocusOrVisible);
@@ -420,8 +823,21 @@ export default function App() {
     return () => clearInterval(id);
   }, [snapshot?.user.id, snapshot?.room?.status]);
 
-  // Sync URL cleanly on pending transition (to /create or /join) and normalize URL to / once active
+  // Light background safety sync while active room tab is visible (catches dropped WS frames cleanly)
   useEffect(() => {
+    if (!snapshot?.user.id || snapshot.room?.status !== 'active') return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadRoomData();
+      }
+    }, 4500);
+    return () => clearInterval(id);
+  }, [snapshot?.user.id, snapshot?.room?.status, loadRoomData]);
+
+  // Auth / Pairing Route Guards (WAIT until booting === false, use replaceState so Back doesn't loop)
+  useEffect(() => {
+    if (booting) return;
+
     const status = snapshot?.room?.status ?? null;
     const prev = prevRoomStatusRef.current;
     if (prev === 'pending' && status === 'active') {
@@ -429,16 +845,57 @@ export default function App() {
     }
     prevRoomStatusRef.current = status;
 
-    if (status === 'pending' && prev !== 'pending') {
-      const target = snapshot?.room?.role === 'creator' ? '/create' : '/join';
-      navigateRoute(target, true);
-    } else if (status === 'active') {
-      const parsed = parseUnpairedRoute(routeLocation);
-      if (parsed.page !== 'landing' || window.location.search.includes('code=')) {
+    if (!snapshot || !snapshot.room) {
+      const trimmedPath = (routeLocation.split('?')[0] || '/').toLowerCase();
+      const isAllowedUnpaired =
+        trimmedPath === '/' ||
+        trimmedPath === '/create' ||
+        trimmedPath === '/join' ||
+        trimmedPath.startsWith('/join/');
+      if (!isAllowedUnpaired) {
+        inAppHistoryDepthRef.current = 0;
         navigateRoute('/', true);
       }
+      return;
     }
-  }, [snapshot?.room?.status, snapshot?.room?.role, routeLocation, navigateRoute]);
+
+    if (status === 'pending') {
+      const expectedBase = snapshot.room.role === 'creator' ? '/create' : '/join';
+      const currentPath = (routeLocation.split('?')[0] || '/').toLowerCase();
+      if (!currentPath.startsWith(expectedBase) || routeLocation.includes('?step=')) {
+        navigateRoute(expectedBase, true);
+      }
+      return;
+    }
+
+    if (status === 'active') {
+      const parsedUnpaired = parseUnpairedRoute(routeLocation);
+      if (parsedUnpaired.page !== 'landing' || window.location.search.includes('code=')) {
+        inAppHistoryDepthRef.current = 0;
+        navigatePaired({ tab: 'home', workflow: 'none' }, true);
+        return;
+      }
+
+      const parsedPaired = parsePairedRoute(routeLocation);
+      if (
+        parsedPaired.tab !== activeTabRef.current ||
+        parsedPaired.workflow !== activeWorkflowRef.current ||
+        parsedPaired.transferId !== activeTransferFilterRef.current
+      ) {
+        setActiveWorkflow(parsedPaired.workflow);
+        setActiveTab(parsedPaired.tab);
+        setActiveTransferFilter(parsedPaired.transferId);
+      }
+    }
+  }, [
+    booting,
+    snapshot?.user?.id,
+    snapshot?.room?.status,
+    snapshot?.room?.role,
+    routeLocation,
+    navigateRoute,
+    navigatePaired,
+  ]);
 
   // Realtime WebSocket subscription
   useEffect(() => {
@@ -453,8 +910,15 @@ export default function App() {
     const client = new RealtimeClient({
       onStatusChange: setWsConnected,
       onReconnect: () => {
-        void api.getMe().then(setSnapshot).catch(() => {});
-        void loadRoomData();
+        void api
+          .getMe()
+          .then((updated) => {
+            setSnapshot(updated);
+            if (updated.room?.status === 'active') {
+              void loadRoomData();
+            }
+          })
+          .catch(() => {});
       },
       onEvent: (event, payload) => {
         if (
@@ -477,12 +941,9 @@ export default function App() {
               setRoomUnlocked(true);
               addToast('Partner connected. Your private room is ready.');
             } else if (event === 'pairing:unpaired') {
-              setTransfers([]);
-              setPhotos([]);
-              setMessages([]);
-              setUnreadChatCount(0);
-              setRoomKey(null);
-              setRoomUnlocked(true);
+              resetRoomState();
+              inAppHistoryDepthRef.current = 0;
+              navigateRoute('/', true);
               addToast('Your partner disconnected.');
             }
           });
@@ -523,6 +984,9 @@ export default function App() {
 
         if (event === 'transfer:completed' || event === 'transfer:updated') {
           const tr = payload as TransferRecord;
+          if (event === 'transfer:completed') {
+            knownTransferIdsRef.current?.add(tr.id);
+          }
           setTransfers((prev) => {
             const exists = prev.some((item) => item.id === tr.id);
             if (!exists) return [tr, ...prev];
@@ -535,7 +999,11 @@ export default function App() {
             !lastNotifyCompletedTransferRef.current.has(tr.id)
           ) {
             lastNotifyCompletedTransferRef.current.add(tr.id);
-            addToast(`Received ${tr.photo_count} new photo${tr.photo_count === 1 ? '' : 's'}.`);
+            addToast(`Received ${tr.photo_count} new photo${tr.photo_count === 1 ? '' : 's'}.`, 'info', {
+              actionLabel: 'View',
+              onAction: () =>
+                navigatePaired({ tab: 'photos', workflow: 'none', transferId: tr.id }),
+            });
             const viewingInboxOrPhotos =
               (activeTabRef.current === 'inbox' || activeTabRef.current === 'photos') &&
               activeWorkflowRef.current === 'none' &&
@@ -550,9 +1018,7 @@ export default function App() {
               void sendBrowserNotification({
                 ...note,
                 onClick: () => {
-                  setActiveWorkflow('none');
-                  setActiveTransferFilter(tr.id);
-                  setActiveTab('photos');
+                  navigatePaired({ tab: 'photos', workflow: 'none', transferId: tr.id });
                 },
               });
             }
@@ -644,34 +1110,67 @@ export default function App() {
 
         if (event === 'message:created') {
           const msg = payload as ChatMessageRecord;
+          knownMessageIdsRef.current?.add(msg.id);
           if (msg.sender_id !== currentUserId) {
             setPartnerTyping(false);
           }
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
+            const matchingTempIdx = prev.findIndex(
+              (m) => m.id.startsWith('temp-') && m.sender_id === msg.sender_id && m.iv === msg.iv,
+            );
+            if (matchingTempIdx >= 0) {
+              const next = [...prev];
+              next[matchingTempIdx] = msg;
+              return next;
+            }
             return [...prev, msg];
           });
+
           const viewingChat =
             activeTabRef.current === 'chat' && activeWorkflowRef.current === 'none';
+
           if (msg.sender_id !== currentUserId) {
-            if (!viewingChat) {
-              setUnreadChatCount((c) => c + 1);
-              addToast(`${msg.sender_name || 'Partner'} sent a private message.`);
+            if (!notifiedMessageIdsRef.current.has(msg.id)) {
+              notifiedMessageIdsRef.current.add(msg.id);
+              if (!viewingChat) {
+                setUnreadChatCount((c) => c + 1);
+                addToast(`${msg.sender_name || 'Partner'} sent a private message.`, 'info', {
+                  actionLabel: 'Reply',
+                  onAction: () => navigatePaired({ tab: 'chat', workflow: 'none' }),
+                });
+              }
+              if (!viewingChat || document.visibilityState !== 'visible' || !document.hasFocus()) {
+                const note = buildBrowserNotificationPayload({
+                  type: 'message',
+                  senderName: msg.sender_name,
+                });
+                void sendBrowserNotification({
+                  ...note,
+                  onClick: () => {
+                    navigatePaired({ tab: 'chat', workflow: 'none' });
+                    setUnreadChatCount(0);
+                  },
+                });
+              }
             }
-            if (!viewingChat || document.visibilityState !== 'visible' || !document.hasFocus()) {
-              const note = buildBrowserNotificationPayload({
-                type: 'message',
-                senderName: msg.sender_name,
-              });
-              void sendBrowserNotification({
-                ...note,
-                onClick: () => {
-                  setActiveWorkflow('none');
-                  setActiveTab('chat');
-                  setUnreadChatCount(0);
-                },
-              });
-            }
+          }
+          return;
+        }
+
+        if (event === 'message:seen') {
+          const data = payload as { viewerId: string; seenAt: string; messageIds?: string[] };
+          if (data.viewerId !== currentUserId && data.seenAt) {
+            const idSet = Array.isArray(data.messageIds) ? new Set(data.messageIds) : null;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.sender_id === currentUserId &&
+                !m.seen_at &&
+                (!idSet || idSet.has(m.id))
+                  ? { ...m, seen_at: data.seenAt }
+                  : m,
+              ),
+            );
           }
           return;
         }
@@ -702,7 +1201,7 @@ export default function App() {
       client.disconnect();
       realtimeRef.current = null;
     };
-  }, [snapshot?.user.id, loadRoomData, addToast]);
+  }, [snapshot?.user.id, loadRoomData, addToast, navigatePaired, navigateRoute, resetRoomState]);
 
   const handleClearDrafts = () => {
     for (const d of drafts) {
@@ -897,7 +1396,7 @@ export default function App() {
     );
   }
 
-  // Show dedicated /, /create, /join, /join/password, or /join/passkey pages before room is active
+  // Show dedicated /, /create, /join, or /join/passkey pages before room is active
   if (!snapshot || !snapshot.room || snapshot.room.status !== 'active') {
     const parsedRoute = parseUnpairedRoute(routeLocation);
     const hasPendingRoom = snapshot?.room?.status === 'pending';
@@ -926,6 +1425,7 @@ export default function App() {
                 routePage={effectivePage}
                 joinMode={joinMode}
                 prefillCode={prefillCode}
+                routeLocation={routeLocation}
                 snapshot={snapshot}
                 privateKey={privateKey}
                 onNavigateRoute={navigateRoute}
@@ -985,182 +1485,194 @@ export default function App() {
         }}
       />
       <AppLayout
-      activeTab={activeTab}
-      activeWorkflow={activeWorkflow}
-      partnerName={partnerName}
-      partnerOnline={partnerOnline}
-      wsConnected={wsConnected}
-      unreadInboxCount={unreadInboxCount}
-      unreadChatCount={unreadChatCount}
-      hideFloatingDock={activeWorkflow === 'none' && activeTab === 'chat' && chatDockHidden}
-      themeId={themeId}
-      toasts={toasts}
-      showNotificationPrompt={notificationPermission === 'default' && !notifBannerDismissed}
-      onEnableNotifications={() => void handleRequestNotifications()}
-      onDismissNotificationPrompt={handleDismissNotificationBanner}
-      onDismissToast={dismissToast}
-      onSelectTab={(tab) => {
-        setActiveWorkflow('none');
-        setActiveTab(tab);
-        if (tab === 'chat') {
-          setUnreadChatCount(0);
-        }
-        if (tab !== 'photos') {
-          setActiveTransferFilter(null);
-        }
-      }}
-      onStartSend={handleOpenSendDirectPicker}
-      onStartCamera={() => setActiveWorkflow('camera')}
-    >
-      {activeWorkflow === 'send' ? (
-        <SendPhotosView
-          roomKey={roomKey}
-          drafts={drafts}
-          onAddDrafts={(items) => setDrafts((prev) => [...prev, ...items])}
-          onRemoveDraft={handleRemoveDraft}
-          onReorderDraft={handleReorderDraft}
-          onClearDrafts={handleClearDrafts}
-          onBack={() => setActiveWorkflow('none')}
-          onComplete={(tid) => {
-            setActiveWorkflow('none');
-            setActiveTransferFilter(tid);
-            setActiveTab('photos');
-            void loadRoomData();
-          }}
-        />
-      ) : activeWorkflow === 'camera' ? (
-        <CameraCaptureView
-          cameraPrefs={cameraPrefs}
-          onUpdateCameraPrefs={handleUpdateCameraPrefs}
-          liveBatchStatus={liveCameraStatus}
-          onInstantSendPhoto={handleInstantSendPhoto}
-          onFlushLiveBatch={handleFlushLiveCameraBatch}
-          onAddAndGoToSend={(captured) => {
-            setDrafts((prev) => [...prev, ...captured]);
-            setActiveWorkflow('send');
-          }}
-          onBack={() => setActiveWorkflow('none')}
-        />
-      ) : activeTab === 'home' ? (
-        <HomeView
-          userName={snapshot.user.displayName}
-          partnerName={partnerName}
-          partnerOnline={partnerOnline}
-          roomKey={roomKey}
-          recentTransfers={transfers}
-          recentPhotos={photos}
-          onOpenSend={handleOpenSendDirectPicker}
-          onOpenCamera={() => setActiveWorkflow('camera')}
-          onOpenGallery={() => {
-            setActiveTransferFilter(null);
-            setActiveTab('photos');
-          }}
-          onOpenPhotoViewer={(photo) => setViewerState({ photo, list: photos })}
-        />
-      ) : activeTab === 'photos' ? (
-        <PhotoGalleryView
-          currentUserId={snapshot.user.id}
-          roomKey={roomKey}
-          photos={photos}
-          transfers={transfers}
-          activeTransferFilter={activeTransferFilter}
-          hasMore={hasMorePhotos}
-          loadingMore={loadingMorePhotos}
-          onLoadMore={() => void handleLoadMorePhotos()}
-          onClearTransferFilter={() => setActiveTransferFilter(null)}
-          onOpenViewer={(photo, visibleList) =>
-            setViewerState({ photo, list: visibleList })
-          }
-          onBulkDelete={handleBulkDeletePhotos}
-          onToast={addToast}
-        />
-      ) : activeTab === 'chat' ? (
-        <ChatView
-          currentUserId={snapshot.user.id}
-          partnerName={partnerName}
-          partnerOnline={partnerOnline}
-          partnerTyping={partnerTyping}
-          dockHidden={chatDockHidden}
-          roomKey={roomKey}
-          messages={messages}
-          onDockHiddenChange={setChatDockHidden}
-          onTypingChange={(typing) => realtimeRef.current?.sendTyping(typing)}
-          onMessageSent={(msg) =>
-            setMessages((prev) =>
-              prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
-            )
-          }
-          onMessageDeleted={(messageId) =>
-            setMessages((prev) => prev.filter((m) => m.id !== messageId))
-          }
-          onOpenCamera={() => setActiveWorkflow('camera')}
-          onOpenSendPhotos={handleOpenSendDirectPicker}
-          onToast={addToast}
-        />
-      ) : activeTab === 'inbox' ? (
-        <InboxView
-          currentUserId={snapshot.user.id}
-          roomKey={roomKey}
-          transfers={transfers}
-          onViewTransfer={(tid) => {
-            setActiveTransferFilter(tid);
-            setActiveTab('photos');
-          }}
-          onTransferUpdated={(updated) =>
-            setTransfers((prev) =>
-              prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t)),
-            )
-          }
-          onTransferDeleted={(tid) => {
-            setTransfers((prev) => prev.filter((t) => t.id !== tid));
-            setPhotos((prev) => prev.filter((p) => p.transfer_id !== tid));
-          }}
-          onToast={addToast}
-        />
-      ) : (
-        <SettingsView
-          snapshot={snapshot}
-          themeId={themeId}
-          cameraPrefs={cameraPrefs}
-          notificationPermission={notificationPermission}
-          onRequestNotifications={handleRequestNotifications}
-          onSelectTheme={setThemeId}
-          onUpdateCameraPrefs={handleUpdateCameraPrefs}
-          onProfileUpdated={setSnapshot}
-          onLockRoom={() => {
-            setRoomUnlocked(false);
-            setActiveWorkflow('none');
-          }}
-          onUnpaired={(updated) => {
-            setSnapshot(updated);
-            setTransfers([]);
-            setPhotos([]);
-            setMessages([]);
-            setUnreadChatCount(0);
-            setRoomKey(null);
-            setRoomUnlocked(true);
-            setActiveTab('home');
-          }}
-          onToast={addToast}
-        />
-      )}
+        activeTab={activeTab}
+        activeWorkflow={activeWorkflow}
+        partnerName={partnerName}
+        partnerOnline={partnerOnline}
+        wsConnected={wsConnected}
+        unreadInboxCount={unreadInboxCount}
+        unreadChatCount={unreadChatCount}
+        hideFloatingDock={activeWorkflow === 'none' && activeTab === 'chat' && chatDockHidden}
+        themeId={themeId}
+        toasts={toasts}
+        showNotificationPrompt={notificationPermission === 'default' && !notifBannerDismissed}
+        onEnableNotifications={() => void handleRequestNotifications()}
+        onDismissNotificationPrompt={handleDismissNotificationBanner}
+        onDismissToast={dismissToast}
+        onSelectTab={(tab) => {
+          navigatePaired({
+            tab,
+            workflow: 'none',
+            transferId: tab === 'photos' ? activeTransferFilter : null,
+          });
+        }}
+        onStartSend={handleOpenSendDirectPicker}
+        onStartCamera={handleOpenCameraWorkflow}
+      >
+        {activeWorkflow === 'send' ? (
+          <SendPhotosView
+            roomKey={roomKey}
+            drafts={drafts}
+            onAddDrafts={(items) => setDrafts((prev) => [...prev, ...items])}
+            onRemoveDraft={handleRemoveDraft}
+            onReorderDraft={handleReorderDraft}
+            onClearDrafts={handleClearDrafts}
+            onBack={handleCloseWorkflow}
+            onComplete={(tid) => {
+              navigatePaired({ tab: 'photos', workflow: 'none', transferId: tid }, true);
+              void loadRoomData();
+            }}
+          />
+        ) : activeWorkflow === 'camera' ? (
+          <CameraCaptureView
+            cameraPrefs={cameraPrefs}
+            onUpdateCameraPrefs={handleUpdateCameraPrefs}
+            liveBatchStatus={liveCameraStatus}
+            onInstantSendPhoto={handleInstantSendPhoto}
+            onFlushLiveBatch={handleFlushLiveCameraBatch}
+            onAddAndGoToSend={(captured) => {
+              setDrafts((prev) => [...prev, ...captured]);
+              navigatePaired({
+                tab: activeTabRef.current,
+                workflow: 'send',
+                transferId: activeTransferFilterRef.current,
+              });
+            }}
+            onBack={handleCloseWorkflow}
+          />
+        ) : activeTab === 'home' ? (
+          <HomeView
+            userName={snapshot.user.displayName}
+            partnerName={partnerName}
+            partnerOnline={partnerOnline}
+            roomKey={roomKey}
+            recentTransfers={transfers}
+            recentPhotos={photos}
+            onOpenSend={handleOpenSendDirectPicker}
+            onOpenCamera={handleOpenCameraWorkflow}
+            onOpenGallery={() =>
+              navigatePaired({ tab: 'photos', workflow: 'none', transferId: null })
+            }
+            onOpenPhotoViewer={(photo) => openPhotoViewer(photo, photos)}
+          />
+        ) : activeTab === 'photos' ? (
+          <PhotoGalleryView
+            currentUserId={snapshot.user.id}
+            roomKey={roomKey}
+            photos={photos}
+            transfers={transfers}
+            activeTransferFilter={activeTransferFilter}
+            hasMore={hasMorePhotos}
+            loadingMore={loadingMorePhotos}
+            onLoadMore={() => void handleLoadMorePhotos()}
+            onClearTransferFilter={() =>
+              navigatePaired({ tab: 'photos', workflow: 'none', transferId: null })
+            }
+            onOpenViewer={(photo, visibleList) => openPhotoViewer(photo, visibleList)}
+            onBulkDelete={handleBulkDeletePhotos}
+            onToast={addToast}
+          />
+        ) : activeTab === 'chat' ? (
+          <ChatView
+            currentUserId={snapshot.user.id}
+            partnerName={partnerName}
+            partnerOnline={partnerOnline}
+            partnerTyping={partnerTyping}
+            dockHidden={chatDockHidden}
+            roomKey={roomKey}
+            messages={messages}
+            onDockHiddenChange={setChatDockHidden}
+            onTypingChange={(typing) => realtimeRef.current?.sendTyping(typing)}
+            onOptimisticMessageAdd={(optMsg) =>
+              setMessages((prev) => [...prev, optMsg])
+            }
+            onOptimisticMessageResolve={(tempId, saved) => {
+              knownMessageIdsRef.current?.add(saved.id);
+              setMessages((prev) => {
+                const withoutDup = prev.filter((m) => m.id !== saved.id);
+                const hasTemp = withoutDup.some((m) => m.id === tempId);
+                const normalizedSaved: ChatMessageRecord = { ...saved, optimisticStatus: 'sent' };
+                if (hasTemp) {
+                  return withoutDup.map((m) => (m.id === tempId ? normalizedSaved : m));
+                }
+                return [...withoutDup, normalizedSaved];
+              });
+            }}
+            onOptimisticMessageFail={(tempId) =>
+              setMessages((prev) => prev.filter((m) => m.id !== tempId))
+            }
+            onMessageSent={(msg) => {
+              knownMessageIdsRef.current?.add(msg.id);
+              setMessages((prev) =>
+                prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
+              );
+            }}
+            onMessageDeleted={(messageId) =>
+              setMessages((prev) => prev.filter((m) => m.id !== messageId))
+            }
+            onOpenCamera={handleOpenCameraWorkflow}
+            onOpenSendPhotos={handleOpenSendDirectPicker}
+            onToast={addToast}
+          />
+        ) : activeTab === 'inbox' ? (
+          <InboxView
+            currentUserId={snapshot.user.id}
+            roomKey={roomKey}
+            transfers={transfers}
+            onViewTransfer={(tid) =>
+              navigatePaired({ tab: 'photos', workflow: 'none', transferId: tid })
+            }
+            onTransferUpdated={(updated) =>
+              setTransfers((prev) =>
+                prev.map((t) => (t.id === updated.id ? { ...t, ...updated } : t)),
+              )
+            }
+            onTransferDeleted={(tid) => {
+              setTransfers((prev) => prev.filter((t) => t.id !== tid));
+              setPhotos((prev) => prev.filter((p) => p.transfer_id !== tid));
+            }}
+            onToast={addToast}
+          />
+        ) : (
+          <SettingsView
+            snapshot={snapshot}
+            themeId={themeId}
+            cameraPrefs={cameraPrefs}
+            notificationPermission={notificationPermission}
+            onRequestNotifications={handleRequestNotifications}
+            onSelectTheme={setThemeId}
+            onUpdateCameraPrefs={handleUpdateCameraPrefs}
+            onProfileUpdated={setSnapshot}
+            onLockRoom={() => {
+              setRoomUnlocked(false);
+              navigatePaired({ tab: activeTabRef.current, workflow: 'none' }, true);
+            }}
+            onUnpaired={(updated) => {
+              setSnapshot(updated);
+              resetRoomState();
+              setActiveWorkflow('none');
+              setActiveTab('home');
+              setActiveTransferFilter(null);
+              inAppHistoryDepthRef.current = 0;
+              navigateRoute('/', true);
+            }}
+            onToast={addToast}
+          />
+        )}
 
-      {viewerState && (
-        <PhotoViewerModal
-          photos={viewerState.list}
-          initialPhoto={viewerState.photo}
-          currentUserId={snapshot.user.id}
-          roomKey={roomKey}
-          onClose={() => {
-            setViewerState(null);
-            void loadRoomData();
-          }}
-          onToggleFavorite={handleToggleFavorite}
-          onDeletePhoto={handleDeleteSinglePhoto}
-          onToast={addToast}
-        />
-      )}
-    </AppLayout>
+        {viewerState && (
+          <PhotoViewerModal
+            photos={viewerState.list}
+            initialPhoto={viewerState.photo}
+            currentUserId={snapshot.user.id}
+            roomKey={roomKey}
+            onClose={closePhotoViewer}
+            onToggleFavorite={handleToggleFavorite}
+            onDeletePhoto={handleDeleteSinglePhoto}
+            onToast={addToast}
+          />
+        )}
+      </AppLayout>
     </MotionConfig>
   );
 }

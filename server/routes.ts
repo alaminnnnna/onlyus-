@@ -2112,7 +2112,7 @@ export function createApiRouter(): express.Router {
 
       const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
       const rows = await queryAll(
-        `SELECT m.id, m.room_id, m.sender_id, m.ciphertext, m.iv, m.reply_to_photo_id, m.created_at,
+        `SELECT m.id, m.room_id, m.sender_id, m.ciphertext, m.iv, m.reply_to_photo_id, m.seen_at, m.created_at,
                 p.display_name AS sender_name
          FROM messages m
          JOIN profiles p ON p.id = m.sender_id
@@ -2153,8 +2153,8 @@ export function createApiRouter(): express.Router {
       const nowIso = new Date().toISOString();
 
       await execute(
-        `INSERT INTO messages (id, room_id, sender_id, ciphertext, iv, reply_to_photo_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, room_id, sender_id, ciphertext, iv, reply_to_photo_id, seen_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
         [
           messageId,
           room.id,
@@ -2167,7 +2167,7 @@ export function createApiRouter(): express.Router {
       );
 
       const created = await queryOne(
-        `SELECT m.id, m.room_id, m.sender_id, m.ciphertext, m.iv, m.reply_to_photo_id, m.created_at,
+        `SELECT m.id, m.room_id, m.sender_id, m.ciphertext, m.iv, m.reply_to_photo_id, m.seen_at, m.created_at,
                 p.display_name AS sender_name
          FROM messages m
          JOIN profiles p ON p.id = m.sender_id
@@ -2177,6 +2177,45 @@ export function createApiRouter(): express.Router {
 
       await emitToRoom(room.id, 'message:created', created);
       res.status(201).json({ message: created });
+    }),
+  );
+
+  // Encrypted 1:1 Private Chat: Mark partner messages seen
+  router.post(
+    '/messages/seen',
+    express.json({ limit: '16kb' }),
+    requireAuth,
+    wrap(async (req, res) => {
+      const userId = req.authUser!.id;
+      const room = await requireActiveRoom(userId, res);
+      if (!room) return;
+
+      const unseenRows = await queryAll<{ id: string }>(
+        `SELECT id FROM messages WHERE room_id = ? AND sender_id != ? AND seen_at IS NULL`,
+        [room.id, userId],
+      );
+
+      if (unseenRows.length === 0) {
+        res.json({ seenIds: [], seenAt: null });
+        return;
+      }
+
+      const seenAt = new Date().toISOString();
+      const seenIds = unseenRows.map((r) => r.id);
+
+      await execute(
+        `UPDATE messages SET seen_at = ? WHERE room_id = ? AND sender_id != ? AND seen_at IS NULL`,
+        [seenAt, room.id, userId],
+      );
+
+      await emitToRoom(
+        room.id,
+        'message:seen',
+        { roomId: room.id, viewerId: userId, seenAt, messageIds: seenIds },
+        userId,
+      );
+
+      res.json({ seenIds, seenAt });
     }),
   );
 

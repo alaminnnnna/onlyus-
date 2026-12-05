@@ -46,6 +46,14 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
       return;
     }
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        stopCamera();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
     detectedRef.current = false;
     let cancelled = false;
     let timerId: number | null = null;
@@ -144,10 +152,11 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
 
     return () => {
       cancelled = true;
+      window.removeEventListener('keydown', onKeyDown);
       if (timerId !== null) window.clearTimeout(timerId);
       stopCamera();
     };
-  }, [open, onDetectedCode]);
+  }, [open, onDetectedCode, onClose]);
 
   const handleUploadQrImage = async (file: File | undefined) => {
     if (!file) return;

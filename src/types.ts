@@ -88,7 +88,9 @@ export interface ChatMessageRecord {
   ciphertext: string;
   iv: string;
   reply_to_photo_id: string | null;
+  seen_at?: string | null;
   created_at: string;
+  optimisticStatus?: 'sending' | 'sent';
 }
 
 export interface NotificationRecord {

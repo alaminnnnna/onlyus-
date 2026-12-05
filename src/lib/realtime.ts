@@ -7,14 +7,42 @@ export class RealtimeClient {
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
   private pollTimer: number | null = null;
+  private backgroundSyncTimer: number | null = null;
   private closedManually = false;
   private attempt = 0;
   private consecutiveWsFailures = 0;
   private pollMode = false;
+  private lastPongAt = 0;
   private onEvent: RealtimeEventHandler;
   private onStatusChange?: (connected: boolean) => void;
   private onReconnect?: () => void;
-  private hasConnectedOnce = false;
+
+  private handleWakeUp = () => {
+    if (this.closedManually || typeof document === 'undefined') return;
+    if (document.visibilityState !== 'visible') return;
+    if (navigator.onLine === false) return;
+
+    if (this.pollMode) {
+      this.onReconnect?.();
+      return;
+    }
+
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+      if (this.reconnectTimer !== null) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      this.attempt = 0;
+      this.openSocket();
+    } else if (this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        this.ws.close();
+      }
+      this.onReconnect?.();
+    }
+  };
 
   constructor(options: {
     onEvent: RealtimeEventHandler;
@@ -28,6 +56,11 @@ export class RealtimeClient {
 
   connect(): void {
     this.closedManually = false;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleWakeUp);
+      document.addEventListener('visibilitychange', this.handleWakeUp);
+    }
+    this.startBackgroundSafetySync();
     void this.initTransport();
   }
 
@@ -51,6 +84,17 @@ export class RealtimeClient {
     }
   }
 
+  private startBackgroundSafetySync(): void {
+    if (this.backgroundSyncTimer !== null) return;
+    // Lightweight safety reconciliation while active & visible so a dropped proxy frame never hides messages
+    this.backgroundSyncTimer = window.setInterval(() => {
+      if (this.closedManually || this.pollMode) return;
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        this.onReconnect?.();
+      }
+    }, 4500);
+  }
+
   private startPolling(): void {
     if (this.closedManually || this.pollTimer !== null) return;
     this.pollMode = true;
@@ -61,7 +105,7 @@ export class RealtimeClient {
       if (document.visibilityState === 'visible' && navigator.onLine !== false) {
         this.onReconnect?.();
       }
-    }, 2500);
+    }, 1800);
   }
 
   private openSocket(): void {
@@ -82,23 +126,26 @@ export class RealtimeClient {
     ws.onopen = () => {
       opened = true;
       this.consecutiveWsFailures = 0;
-      const wasReconnect = this.hasConnectedOnce;
-      this.hasConnectedOnce = true;
+      this.lastPongAt = Date.now();
       this.attempt = 0;
       this.onStatusChange?.(true);
 
       this.pingTimer = window.setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
+          if (Date.now() - this.lastPongAt > 28_000) {
+            ws.close();
+            return;
+          }
           ws.send(JSON.stringify({ type: 'ping' }));
         }
-      }, 25_000);
+      }, 15_000);
 
-      if (wasReconnect) {
-        this.onReconnect?.();
-      }
+      // Always reconcile state on connect/reconnect so messages sent in bootstrap gap never drop
+      this.onReconnect?.();
     };
 
     ws.onmessage = (ev) => {
+      this.lastPongAt = Date.now();
       try {
         const msg = JSON.parse(ev.data as string) as { event: string; payload: unknown };
         if (msg.event && msg.event !== 'pong') {
@@ -132,7 +179,7 @@ export class RealtimeClient {
       }
 
       this.onStatusChange?.(false);
-      const delayMs = Math.min(15_000, 1000 * Math.pow(1.5, this.attempt));
+      const delayMs = Math.min(10_000, 750 * Math.pow(1.5, this.attempt));
       this.attempt += 1;
       this.reconnectTimer = window.setTimeout(() => this.openSocket(), delayMs);
     };
@@ -150,6 +197,10 @@ export class RealtimeClient {
 
   disconnect(): void {
     this.closedManually = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleWakeUp);
+      document.removeEventListener('visibilitychange', this.handleWakeUp);
+    }
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -161,6 +212,10 @@ export class RealtimeClient {
     if (this.pollTimer !== null) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.backgroundSyncTimer !== null) {
+      clearInterval(this.backgroundSyncTimer);
+      this.backgroundSyncTimer = null;
     }
     if (this.ws) {
       this.ws.close();

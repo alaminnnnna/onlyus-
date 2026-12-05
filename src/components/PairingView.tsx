@@ -38,6 +38,10 @@ import {
   formatPairingCodeDisplay,
   normalizePairingCode,
 } from '../lib/validation';
+import {
+  buildUnpairedStepUrl,
+  parsePairingStepFromSearch,
+} from '../lib/routing';
 import type { UserSnapshot } from '../types';
 import { QrScannerModal } from './QrScannerModal';
 
@@ -47,12 +51,15 @@ interface PairingViewProps {
   routePage: 'create' | 'join';
   joinMode: JoinRouteMode;
   prefillCode?: string;
+  routeLocation?: string;
   snapshot: UserSnapshot | null;
   privateKey: CryptoKey | null;
   onAuthenticated: (snapshot: UserSnapshot, privateKey: CryptoKey) => void;
   onUpdated: (snapshot: UserSnapshot) => void;
-  onNavigateRoute: (path: string) => void;
+  onNavigateRoute: (path: string, replace?: boolean) => void;
 }
+
+const DRAFT_NAME_STORAGE_KEY = 'onlyus_draft_display_name';
 
 function getDeviceLabel(): string {
   const ua = navigator.userAgent || '';
@@ -77,18 +84,28 @@ export const PairingView: React.FC<PairingViewProps> = ({
   routePage,
   joinMode,
   prefillCode = '',
+  routeLocation = '/',
   snapshot,
   privateKey,
   onAuthenticated,
   onUpdated,
   onNavigateRoute,
 }) => {
-  const [displayName, setDisplayName] = useState(snapshot?.user.displayName ?? '');
+  const [displayName, setDisplayName] = useState(() => {
+    if (snapshot?.user.displayName) return snapshot.user.displayName;
+    try {
+      return window.sessionStorage.getItem(DRAFT_NAME_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [adultConfirmed, setAdultConfirmed] = useState(true);
-  // Step 1 = Name, Step 2 = Create / Join method
-  const [formStep, setFormStep] = useState<'name' | 'connect'>(() =>
-    snapshot && privateKey ? 'connect' : 'name',
-  );
+  // Step 1 = Name, Step 2 = Create / Join method (synced with ?step=connect in URL)
+  const [formStep, setFormStep] = useState<'name' | 'connect'>(() => {
+    const urlStep = parsePairingStepFromSearch(routeLocation);
+    if (urlStep) return urlStep;
+    return snapshot && privateKey ? 'connect' : 'name';
+  });
 
   // Create Room + optional passkey state (no passwords)
   const [showPasskeyOption, setShowPasskeyOption] = useState(false);
@@ -128,10 +145,15 @@ export const PairingView: React.FC<PairingViewProps> = ({
   }, [routePage, joinMode, prefillCode]);
 
   useEffect(() => {
-    if (snapshot && privateKey) {
+    const urlStep = parsePairingStepFromSearch(routeLocation);
+    if (urlStep) {
+      setFormStep(urlStep);
+    } else if (snapshot && privateKey) {
       setFormStep('connect');
+    } else {
+      setFormStep('name');
     }
-  }, [snapshot, privateKey]);
+  }, [routeLocation, snapshot, privateKey]);
 
   useEffect(() => {
     if (room) return;
@@ -270,6 +292,18 @@ export const PairingView: React.FC<PairingViewProps> = ({
         setBusy(false);
       }
     }
+    try {
+      window.sessionStorage.setItem(DRAFT_NAME_STORAGE_KEY, displayName.trim());
+    } catch {
+      // Ignore storage errors
+    }
+    const targetBase: '/create' | '/join' | '/join/passkey' =
+      routePage === 'create'
+        ? '/create'
+        : joinMode === 'passkey'
+          ? '/join/passkey'
+          : '/join';
+    onNavigateRoute(buildUnpairedStepUrl(targetBase, 'connect', routeLocation));
     setFormStep('connect');
   };
 
@@ -911,7 +945,13 @@ export const PairingView: React.FC<PairingViewProps> = ({
                         maxLength={60}
                         value={displayName}
                         onChange={(e) => {
-                          setDisplayName(e.target.value);
+                          const val = e.target.value;
+                          setDisplayName(val);
+                          try {
+                            window.sessionStorage.setItem(DRAFT_NAME_STORAGE_KEY, val);
+                          } catch {
+                            // Ignore storage errors
+                          }
                           if (error) setError(null);
                         }}
                         placeholder={isCreateFlow ? 'e.g. Maya' : 'e.g. Liam'}
@@ -984,7 +1024,10 @@ export const PairingView: React.FC<PairingViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFormStep('name')}
+                      onClick={() => {
+                        onNavigateRoute(buildUnpairedStepUrl('/create', 'name', routeLocation));
+                        setFormStep('name');
+                      }}
                       className="cursor-pointer rounded-lg border border-[#E9E6E1] bg-[#FAF9F7] px-2.5 py-1 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
                     >
                       Edit name
@@ -1088,7 +1131,16 @@ export const PairingView: React.FC<PairingViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFormStep('name')}
+                      onClick={() => {
+                        onNavigateRoute(
+                          buildUnpairedStepUrl(
+                            joinMode === 'passkey' ? '/join/passkey' : '/join',
+                            'name',
+                            routeLocation,
+                          ),
+                        );
+                        setFormStep('name');
+                      }}
                       className="cursor-pointer rounded-lg border border-[#E9E6E1] bg-[#FAF9F7] px-2.5 py-1 text-xs font-medium text-[#66615C] hover:text-[#161413] dark:border-white/[0.1] dark:bg-[#19191F] dark:text-[#9898A2] dark:hover:text-[#F5F5F7]"
                     >
                       Edit name
@@ -1111,7 +1163,13 @@ export const PairingView: React.FC<PairingViewProps> = ({
                           data-testid={`pairing-mode-${tab.id}`}
                           onClick={() => {
                             triggerHaptic(6);
-                            onNavigateRoute(tab.path);
+                            onNavigateRoute(
+                              buildUnpairedStepUrl(
+                                tab.path as '/join' | '/join/passkey',
+                                'connect',
+                                routeLocation,
+                              ),
+                            );
                           }}
                           className={`relative flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
                             active

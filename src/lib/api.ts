@@ -362,6 +362,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  markMessagesSeen: () =>
+    request<{ seenIds: string[]; seenAt: string | null }>('/api/messages/seen', {
+      method: 'POST',
+    }),
+
   deleteMessage: (messageId: string) =>
     request<{ ok: boolean }>(`/api/messages/${encodeURIComponent(messageId)}`, {
       method: 'DELETE',

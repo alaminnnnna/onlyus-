@@ -6,6 +6,7 @@ import { hashToken } from './security';
 interface ConnectedClient {
   ws: WebSocket;
   userId: string;
+  isAlive: boolean;
 }
 
 const userSockets = new Map<string, Set<ConnectedClient>>();
@@ -88,6 +89,26 @@ async function broadcastPresence(userId: string, online: boolean): Promise<void>
 export function attachWebSocketServer(server: Server): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true });
 
+  const heartbeatInterval = setInterval(() => {
+    for (const set of userSockets.values()) {
+      for (const client of set) {
+        if (!client.isAlive) {
+          client.ws.terminate();
+          continue;
+        }
+        client.isAlive = false;
+        if (client.ws.readyState === WebSocket.OPEN) {
+          client.ws.ping();
+        }
+      }
+    }
+  }, 20_000);
+  heartbeatInterval.unref();
+
+  wss.on('close', () => {
+    clearInterval(heartbeatInterval);
+  });
+
   server.on('upgrade', (req, socket, head) => {
     const urlPath = (req.url || '').split('?')[0];
     if (urlPath !== '/ws') {
@@ -113,13 +134,17 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
   });
 
   wss.on('connection', async (ws: WebSocket, _req: IncomingMessage, userId: string) => {
-    const client: ConnectedClient = { ws, userId };
+    const client: ConnectedClient = { ws, userId, isAlive: true };
     let set = userSockets.get(userId);
     if (!set) {
       set = new Set();
       userSockets.set(userId, set);
     }
     set.add(client);
+
+    ws.on('pong', () => {
+      client.isAlive = true;
+    });
 
     const room = await getActiveRoomForUser(userId);
     if (room) {
@@ -135,6 +160,7 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
     }
 
     ws.on('message', (raw) => {
+      client.isAlive = true;
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string; isTyping?: boolean };
         if (msg?.type === 'ping') {

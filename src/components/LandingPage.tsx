@@ -153,6 +153,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRoute }) => 
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
           <a
             href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             className="shrink-0 whitespace-nowrap font-display text-2xl font-semibold tracking-tight text-[#161413] dark:text-[#F5F5F7]"
           >
             OnlyUs<span className="text-[#B83B52] dark:text-[#F4607E]">.</span>
@@ -164,18 +168,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRoute }) => 
           >
             <a
               href="#how-it-works"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' });
+              }}
               className="shrink-0 whitespace-nowrap py-1 transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7]"
             >
               How it works
             </a>
             <a
               href="#experience"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('experience')?.scrollIntoView({ behavior: 'smooth' });
+              }}
               className="shrink-0 whitespace-nowrap py-1 transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7]"
             >
               Experience
             </a>
             <a
               href="#privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('privacy')?.scrollIntoView({ behavior: 'smooth' });
+              }}
               className="shrink-0 whitespace-nowrap py-1 transition-colors hover:text-[#161413] dark:hover:text-[#F5F5F7]"
             >
               Privacy
@@ -672,10 +688,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRoute }) => 
             <span>Only between us.</span>
           </div>
           <div className="flex flex-wrap items-center gap-6">
-            <a href="#how-it-works" className="hover:text-[#161413] dark:hover:text-[#FAF9F7]">
+            <a
+              href="#how-it-works"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="hover:text-[#161413] dark:hover:text-[#FAF9F7]"
+            >
               How it works
             </a>
-            <a href="#experience" className="hover:text-[#161413] dark:hover:text-[#FAF9F7]">
+            <a
+              href="#experience"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('experience')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="hover:text-[#161413] dark:hover:text-[#FAF9F7]"
+            >
               Experience
             </a>
             <button

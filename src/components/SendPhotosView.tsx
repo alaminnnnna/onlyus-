@@ -100,6 +100,17 @@ export const SendPhotosView: React.FC<SendPhotosViewProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (!previewDraft) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewDraft(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewDraft]);
+
   const handleFilesSelected = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const nextWarnings: string[] = [];
